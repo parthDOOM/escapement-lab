@@ -152,7 +152,7 @@ module esc_core (
 
   // ------------------------------------------------------------------ global state
   reg        run;
-  reg [31:0] now;
+  wire [31:0] now;                     // v1.7 S2: clock-gated (g_now, below)
   wire [31:0] now_n = now + 32'd1;     // the counter's next value during a run
 `ifdef FORMAL_ANYNOW
   // Formal only: the run starts at an arbitrary tick, so 2^32 wrap is within BMC reach.
@@ -171,10 +171,10 @@ module esc_core (
   reg [52:0] d_op;                     // v1.6: decode of p3_insn, registered (below)
   reg        illegal;
   reg        ff_valid;
-  reg [2:0]  ff_cause, ff_sub;
-  reg [1:0]  ff_ctx;
-  reg [7:0]  ff_pc;
-  reg [31:0] ff_tick;
+  wire [2:0] ff_cause, ff_sub;         // v1.7 S2: the record is clock-gated (g_ffr, below)
+  wire [1:0] ff_ctx;
+  wire [7:0] ff_pc;
+  wire [31:0] ff_tick;
 
   wire       stop_q = stop & ~start;     // start wins over a simultaneous stop
 
@@ -878,6 +878,9 @@ module esc_core (
     else if (c_late[2]) late_ctx = 2'd2;
     else                late_ctx = 2'd3;
   end
+  // a fault to record at this edge, and whether it is a commit's (v1.7 S2: g_ffr, below)
+  wire       ff_cm = cm_fault && !(lu_cfgf && lu_owner < cctx);
+  wire       ff_any = ff_cm | lu_cfgf | (c_late != 4'd0);
 
   // pin register next state (sec. 5, 6.3, 8, 9). A retiring DRIVE's logical mask, value
   // and enable land on its context's bank; a fault releases the physical pins it owns.
@@ -945,7 +948,7 @@ module esc_core (
   // ------------------------------------------------------------------ sequential
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      run <= 1'b0; now <= 32'd0; sq <= 2'd1; cq <= 2'd1; nq <= 2'd2; fq <= 2'd0;
+      run <= 1'b0; sq <= 2'd1; cq <= 2'd1; nq <= 2'd2; fq <= 2'd0;
       p1_spc <= 8'd0; p2_spc <= 8'd0; p3ok <= 1'b1; lu_bank <= 1'b0;
       pin_val <= 13'd0; pin_oe <= 13'd0;
       s1 <= 13'd0; s2 <= 13'd0;
@@ -953,8 +956,7 @@ module esc_core (
       p2_insn <= 32'd0; p3_insn <= 32'd0;
       d_op <= 53'd0; illegal <= 1'b1;          // the decode of 0: no opcode, illegal
       opa <= 32'd0; opb <= 32'd0;
-      ff_valid <= 1'b0; ff_cause <= 3'd0; ff_sub <= 3'd0; ff_ctx <= 2'd0;
-      ff_pc <= 8'd0; ff_tick <= 32'd0;
+      ff_valid <= 1'b0;
       dbg_commit_valid <= 1'b0; dbg_commit_ctx <= 2'd0; dbg_commit_pc <= 8'd0;
       dbg_commit_insn <= 32'd0; dbg_commit_outcome <= 2'd0;
     end else begin
@@ -1003,34 +1005,37 @@ module esc_core (
         fq <= now[1:0];
       end
       if (start) begin
-        run <= 1'b1; now <= START_NOW;
+        run <= 1'b1;
         pin_val <= 13'd0; pin_oe <= 13'd0;
-        ff_valid <= 1'b0; ff_cause <= 3'd0; ff_sub <= 3'd0; ff_ctx <= 2'd0;
-        ff_pc <= 8'd0; ff_tick <= 32'd0;
+        ff_valid <= 1'b0;
       end else if (stop) begin
         run    <= 1'b0;          // now holds
         pin_oe <= 13'd0;
       end else begin
-        if (run) now <= now_n;
         pin_val <= val_n;
         pin_oe  <= oe_n;
-        if (!ff_valid) begin
-          // a commit fault and a line unit CONFIG fault (v1.4, never the owner's commit
-          // edge) at one edge: the lower-numbered context is recorded (sec. 8)
-          if (cm_fault && !(lu_cfgf && lu_owner < cctx)) begin
-            ff_valid <= 1'b1; ff_cause <= f_cause; ff_sub <= f_sub;
-            ff_ctx <= cctx; ff_pc <= cs_pc; ff_tick <= now;
-          end else if (lu_cfgf) begin
-            ff_valid <= 1'b1; ff_cause <= FC_ADMIT; ff_sub <= lu_flto ? AS_OWNER : AS_CONFIG;
-            ff_ctx <= lu_owner; ff_pc <= c_pc[8*lu_owner +: 8]; ff_tick <= now;
-          end else if (c_late != 4'd0) begin
-            ff_valid <= 1'b1; ff_cause <= FC_LATE; ff_sub <= 3'd0;
-            ff_ctx <= late_ctx; ff_pc <= c_pc[8*late_ctx +: 8]; ff_tick <= now;
-          end
-        end
+        if (!ff_valid && ff_any) ff_valid <= 1'b1;
       end
     end
   end
+
+  // v1.7 S2: the tick counter and the first-fault record, each behind a clock gate whose
+  // enable is exactly the condition under which the block above assigned it (D-29a), and
+  // whose d is the value it assigned. now: a start, or a run without a stop at this edge.
+  esc_greg #(32) g_now (.clk(clk), .rst_n(rst_n), .en(start | (run & ~stop)),
+      .d(start ? START_NOW : now_n), .q(now));
+  // The record: a start clears it; with none recorded, the first fault of an edge is
+  // recorded (a commit fault and a line unit CONFIG fault, v1.4, never the owner's commit
+  // edge, at one edge: the lower-numbered context, sec. 8).
+  reg [47:0] ff_d;
+  always @* begin
+    if (start)        ff_d = 48'd0;
+    else if (ff_cm)   ff_d = {f_cause, f_sub, cctx, cs_pc, now};
+    else if (lu_cfgf) ff_d = {FC_ADMIT, lu_flto ? AS_OWNER : AS_CONFIG, lu_owner, c_pc[8*lu_owner +: 8], now};
+    else              ff_d = {FC_LATE, 3'd0, late_ctx, c_pc[8*late_ctx +: 8], now};
+  end
+  esc_greg #(48) g_ffr (.clk(clk), .rst_n(rst_n), .en(start | (~stop & ~ff_valid & ff_any)),
+      .d(ff_d), .q({ff_cause, ff_sub, ff_ctx, ff_pc, ff_tick}));
 
   // ------------------------------------------------------------------ pins
   assign uio_out = pin_val[7:0] & ~pin_od;
@@ -1115,7 +1120,7 @@ module esc_core (
   reg f_past_valid = 1'b0;
   always @(posedge clk) f_past_valid <= 1'b1;
   always @(*) if (!f_past_valid) assume (!rst_n);
-  // Configuration is static during a run (docs/11-SEMANTICS.md §10).
+  // Configuration is static during a run (docs/11-SEMANTICS.md Â§10).
   always @(posedge clk)
     if (f_past_valid && run) begin
       assume ($stable(ctx_enable));
@@ -1182,9 +1187,9 @@ module esc_core (
   wire [12:0] f_driven = {~ob_out, uio_oe};
   integer fk;
   always @(*) if (rst_n) begin
-    // P1 electrical: an open-drain pin never drives high (§5).
+    // P1 electrical: an open-drain pin never drives high (Â§5).
     assert ((pin_od & uio_oe & uio_out) == 8'd0);
-    // P2 NEVER LATE: no FIFO head is ever past its deadline (§6.3 LATE_HEAD invariant):
+    // P2 NEVER LATE: no FIFO head is ever past its deadline (Â§6.3 LATE_HEAD invariant):
     // every admitted event retires exactly at its deadline or is cancelled. Proved for
     // all time compositionally: formal/esc_ctx.sby proves it per context from P6 + P8,
     // which the esc_core.sby `pdr` task proves here (ESC_CORE_PDR leaves P2 to that).
@@ -1194,10 +1199,10 @@ module esc_core (
     // v1.7: with no context paired, the fetch is v1.6's (never a guessed PC)
     if (run && pair_on == 4'd0) assert (!f_chain && fq == now[1:0]);
     for (fk = 0; fk < 4; fk = fk + 1)
-      // P4 FIFO occupancy bounded (§6).
+      // P4 FIFO occupancy bounded (Â§6).
       assert (c_cnt[3*fk +: 3] <= 3'd4);
-    // P3 an unowned pin is never driven (§6.2 OWNER), and P5 a FAULTED context drives
-    // none of its pins (§8 release), in either bank. Each is proved in two parts, every
+    // P3 an unowned pin is never driven (Â§6.2 OWNER), and P5 a FAULTED context drives
+    // none of its pins (Â§8 release), in either bank. Each is proved in two parts, every
     // part for all time: a pin away from its released level has its OE register set
     // (here), and the OE register never covers an unowned pin (P3) or a faulted
     // context's pin (P5) (the strengthenings below). Split into one task per assertion,
@@ -1205,7 +1210,7 @@ module esc_core (
     // rediscover the second part, and their run times swung from 6 min to over an hour.
     assert ((f_driven & ~pin_oe) == 13'd0);
     // P6 admission: an accepted event is strictly ahead of its commit tick and of the
-    // FIFO tail, within the half-range horizon (§6.2 steps 4-5).
+    // FIFO tail, within the half-range horizon (Â§6.2 steps 4-5).
     // Register-level strengthening (makes P3/P5 inductive): nothing is enabled while
     // stopped; the OE register never covers an unowned pin; a faulted context's pins
     // stay released (its FIFO is empty, H3, and other contexts drive only their own
@@ -1281,7 +1286,7 @@ module esc_core (
 
   // P7 fixed slot timing: a commit observed during cycle c+1 belongs to the owner of slot
   // (c+1) mod 4 (v1.6: context (c+1) mod 4; v1.7: its partner when that one is paired and
-  // it is off), and only enabled contexts ever commit (§3).
+  // it is off), and only enabled contexts ever commit (Â§3).
   always @(posedge clk)
     if (f_past_valid && rst_n && $past(rst_n) && dbg_commit_valid && run && $past(run)) begin
       assert (dbg_commit_ctx == own(now[1:0], pair_on));
