@@ -949,13 +949,10 @@ module esc_core (
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       run <= 1'b0; sq <= 2'd1; cq <= 2'd1; nq <= 2'd2; fq <= 2'd0;
-      p1_spc <= 8'd0; p2_spc <= 8'd0; p3ok <= 1'b1; lu_bank <= 1'b0;
+      p3ok <= 1'b1; lu_bank <= 1'b0;
       pin_val <= 13'd0; pin_oe <= 13'd0;
       s1 <= 13'd0; s2 <= 13'd0;
       p1v <= 1'b0; p2v <= 1'b0; p3v <= 1'b0;
-      p2_insn <= 32'd0; p3_insn <= 32'd0;
-      d_op <= 53'd0; illegal <= 1'b1;          // the decode of 0: no opcode, illegal
-      opa <= 32'd0; opb <= 32'd0;
       ff_valid <= 1'b0;
       dbg_commit_valid <= 1'b0; dbg_commit_ctx <= 2'd0; dbg_commit_pc <= 8'd0;
       dbg_commit_insn <= 32'd0; dbg_commit_outcome <= 2'd0;
@@ -964,16 +961,8 @@ module esc_core (
       s1 <= {ib_in, uio_in};
       s2 <= s1;
 
-      // instruction pipeline
-      p2_insn <= imem_rdata;
-      p3_insn <= p2_insn;
-      d_op    <= d_op_n;
-      illegal <= illegal_n;
-      opa     <= opa_n;
-      opb     <= opb_n;
-      p1_spc  <= f_pc;
+      // instruction pipeline (its data registers: the gated bank below)
       lu_bank <= ctx_bank[lu_owner];
-      p2_spc  <= p1_spc;
       p3ok    <= x_ok;
       if (start || stop) begin
         p1v <= 1'b0; p2v <= 1'b0; p3v <= 1'b0;
@@ -1016,6 +1005,45 @@ module esc_core (
         pin_oe  <= oe_n;
         if (!ff_valid && ff_any) ff_valid <= 1'b1;
       end
+    end
+  end
+
+  // v1.7 S2: the pipeline's data registers (fetched words and PCs, the registered decode,
+  // the operands), 198 flip-flops, load at a start and during a run and hold while stopped.
+  // What they hold then is never used: each use is a commit (run and p3v), or the fetch
+  // chain (p2v), and the valid bits are cleared at a start and at a stop and set again
+  // only by fetches made in the run, by which time these registers have reloaded.
+  wire gc_pp, ge_pp;
+`ifdef FORMAL
+`ifndef ESC_CG_FORMAL
+`define ESC_CORE_PLAIN
+`endif
+`endif
+`ifdef ESC_NO_CG
+`define ESC_CORE_PLAIN
+`endif
+`ifdef ESC_CORE_PLAIN
+  assign gc_pp = clk;
+  assign ge_pp = start | run;
+`else
+  esc_icg cg_pp (.clk(clk), .en(start | run), .gclk(gc_pp));
+  assign ge_pp = 1'b1;
+`endif
+  always @(posedge gc_pp or negedge rst_n) begin
+    if (!rst_n) begin
+      p1_spc <= 8'd0; p2_spc <= 8'd0;
+      p2_insn <= 32'd0; p3_insn <= 32'd0;
+      d_op <= 53'd0; illegal <= 1'b1;          // the decode of 0: no opcode, illegal
+      opa <= 32'd0; opb <= 32'd0;
+    end else if (ge_pp) begin
+      p2_insn <= imem_rdata;
+      p3_insn <= p2_insn;
+      d_op    <= d_op_n;
+      illegal <= illegal_n;
+      opa     <= opa_n;
+      opb     <= opb_n;
+      p1_spc  <= f_pc;
+      p2_spc  <= p1_spc;
     end
   end
 

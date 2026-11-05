@@ -74,21 +74,73 @@ module esc_cap (
   assign cfg    = {5'd0, stream, bank, ring, mask, lim, base};
   wire   _unused = &{1'b0, capt_v[30:27]};   // CAPT operand bits 30:27 are ignored (sec. 7.6)
 
+  // v1.7 S2: the staged records and the configuration with the overflow tick, 123 flip-flops
+  // that saw every clock edge, sit behind two clock gates. Records change only by a drain
+  // (a staged record exists) or a push (capture enabled during a run); the configuration
+  // and ovf_tick only at a start, a CAPT, or an overflow (capture enabled during a run).
+  wire en_rec = (n != 2'd0) | (en & run);
+  wire en_cfg = start | capt_we | (en & run);
+  wire gc_rec, gc_cfg, ge_rec, ge_cfg;
+`ifdef FORMAL
+`ifndef ESC_CG_FORMAL
+`define ESC_CAP_PLAIN
+`endif
+`endif
+`ifdef ESC_NO_CG
+`define ESC_CAP_PLAIN
+`endif
+`ifdef ESC_CAP_PLAIN
+  assign {gc_rec, gc_cfg} = {2{clk}};
+  assign {ge_rec, ge_cfg} = {en_rec, en_cfg};
+`else
+  esc_icg cg_rec (.clk(clk), .en(en_rec), .gclk(gc_rec));
+  esc_icg cg_cfg (.clk(clk), .en(en_cfg), .gclk(gc_cfg));
+  assign {ge_rec, ge_cfg} = 2'b11;
+`endif
+  always @(posedge gc_rec or negedge rst_n) begin
+    if (!rst_n) begin
+      st0 <= 32'd0; st1 <= 32'd0;
+    end else if (ge_rec) begin                 // (a start neither drains nor pushes)
+      if (drain_c) st0 <= st1;
+      if (push) begin
+        if (n_after == 2'd0) st0 <= rec;
+        else                 st1 <= rec;
+      end
+    end
+  end
+  always @(posedge gc_cfg or negedge rst_n) begin
+    if (!rst_n) begin
+      ring <= 1'b0; stream <= 1'b0; bank <= 1'b0;
+      mask <= 8'd0; base <= 8'd0; lim <= 8'd0; ovf_tick <= 32'd0;
+    end else if (ge_cfg) begin
+      if (start) begin
+        ring <= 1'b0; stream <= 1'b0; bank <= 1'b0;
+        mask <= 8'd0; base <= 8'd0; lim <= 8'd0; ovf_tick <= 32'd0;
+      end else begin
+        if (gen && ovf_now) ovf_tick <= now;
+        if (capt_we && capt_v[31]) begin
+          mask <= capt_v[23:16]; lim <= capt_v[15:8]; base <= capt_v[7:0];
+          ring <= capt_v[24]; bank <= capt_v[25]; stream <= capt_v[26];
+          ovf_tick <= 32'd0;
+        end
+      end
+    end
+  end
+
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      en <= 1'b0; snap <= 1'b0; ring <= 1'b0; stream <= 1'b0; bank <= 1'b0;
+      en <= 1'b0; snap <= 1'b0;
       ovf <= 1'b0; full <= 1'b0; wrapped <= 1'b0;
-      mask <= 8'd0; base <= 8'd0; lim <= 8'd0; ptr <= 8'd0; rptr <= 8'd0; prev <= 8'd0;
-      st0 <= 32'd0; st1 <= 32'd0; n <= 2'd0; ovf_tick <= 32'd0;
+      ptr <= 8'd0; rptr <= 8'd0; prev <= 8'd0;
+      n <= 2'd0;
     end else if (start) begin
-      en <= 1'b0; snap <= 1'b0; ring <= 1'b0; stream <= 1'b0; bank <= 1'b0;
+      en <= 1'b0; snap <= 1'b0;
       ovf <= 1'b0; full <= 1'b0; wrapped <= 1'b0;
-      mask <= 8'd0; base <= 8'd0; lim <= 8'd0; ptr <= 8'd0; rptr <= 8'd0; prev <= 8'd0;
-      n <= 2'd0; ovf_tick <= 32'd0;
+      ptr <= 8'd0; rptr <= 8'd0; prev <= 8'd0;
+      n <= 2'd0;
     end else begin
-      // ---- 1 drain
+      // ---- 1 drain (the staged records: above)
       if (drain_c) begin
-        st0 <= st1;
         ptr <= ptr_nxt;
         if (hit_lim && wrap) wrapped <= 1'b1;
         if (set_full) begin
@@ -96,15 +148,11 @@ module esc_cap (
         end
       end
       if (ack) rptr <= ack_v;            // the host's acknowledgement (a CAPT overrides)
-      // ---- 2 generate
-      if (push) begin
-        if (n_after == 2'd0) st0 <= rec;
-        else                 st1 <= rec;
-      end
+      // ---- 2 generate (the record itself and ovf_tick: above)
       if (gen) begin
         prev <= sync; snap <= 1'b0;
         if (ovf_now) begin
-          ovf <= 1'b1; ovf_tick <= now; en <= 1'b0;
+          ovf <= 1'b1; en <= 1'b0;
         end
       end
       n <= set_full ? 2'd0 : (n_after + {1'b0, push});
@@ -114,12 +162,10 @@ module esc_cap (
       end
       // ---- 3 CAPT overrides (commits never coincide with start/stop)
       if (capt_we) begin
-        if (capt_v[31]) begin
+        if (capt_v[31]) begin                  // (its configuration: above)
           en <= 1'b1; snap <= 1'b1;
-          mask <= capt_v[23:16]; lim <= capt_v[15:8]; base <= capt_v[7:0];
-          ring <= capt_v[24]; bank <= capt_v[25]; stream <= capt_v[26];
           ptr <= capt_v[7:0]; rptr <= capt_v[7:0];
-          ovf <= 1'b0; full <= 1'b0; wrapped <= 1'b0; ovf_tick <= 32'd0;
+          ovf <= 1'b0; full <= 1'b0; wrapped <= 1'b0;
           n <= 2'd0;
         end else begin
           en <= 1'b0; snap <= 1'b0;
