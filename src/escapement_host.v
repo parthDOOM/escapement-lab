@@ -112,7 +112,8 @@ module escapement_host (
   // word is held in tdata until it is sent.
   assign mem_re = (cmd == C_READ_IMEM);
   reg        gnt_d;      // the granted fetch's data is on mem_rdata this cycle
-  reg [31:0] tdata;
+  wire [31:0] tdata;     // v1.7 S2: clock-gated, loaded only by a granted fetch
+  esc_greg #(32) g_tdata (.clk(clk), .rst_n(rst_n), .en(gnt_d), .d(mem_rdata), .q(tdata));
   wire [31:0] rdat = (cmd == C_READ_TAPE) ? tdata : mem_rdata;
   wire       stale = (cmd == C_READ_TAPE) & (tape_req | gnt_d);   // not fetched yet
   reg [3:0]  idx;        // byte index within the frame, saturating at 15
@@ -160,22 +161,18 @@ module escapement_host (
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       bitcnt <= 3'd0; rx_shift <= 7'd0; tx_shift <= 8'h00;
-      cmd <= C_IGNORE; idx <= 4'd0; wcnt <= 2'd0; word <= 32'd0; mctx <= 2'd0;
+      cmd <= C_IGNORE; idx <= 4'd0; wcnt <= 2'd0;
       host_err <= 1'b0;
       start <= 1'b0; stop <= 1'b0; irq_clear <= 4'd0;
-      ctx_enable <= 4'd0; entry_pcs <= 32'd0; pin_owned <= 13'd0; pin_owner <= 26'd0;
-      pin_od <= 8'd0; ctx_bank <= 4'd0; ctx_pair <= 4'd0;
-      mem_we <= 1'b0; mem_addr <= 8'd0; mem_wdata <= 32'd0; mem_space <= 1'b0;
-      dbg_ctx <= 2'd0; dbg_sel <= 5'd0;
+      mem_we <= 1'b0; mem_addr <= 8'd0; mem_space <= 1'b0;
       mbx_rx_push <= 4'd0; mbx_tx_pop <= 4'd0;
-      tape_req <= 1'b0; tape_ack <= 1'b0; tape_ack_v <= 8'd0; gnt_d <= 1'b0; tdata <= 32'd0;
+      tape_req <= 1'b0; tape_ack <= 1'b0; gnt_d <= 1'b0;
     end else begin
       // single-cycle strobes
       start <= 1'b0; stop <= 1'b0; irq_clear <= 4'd0; mem_we <= 1'b0;
       mbx_rx_push <= 4'd0; mbx_tx_pop <= 4'd0; tape_ack <= 1'b0;
       // tape fetch: granted this cycle, its data arrives in the next (D-29 timing)
       gnt_d <= tape_gnt;
-      if (gnt_d) tdata <= mem_rdata;
       if (tape_gnt) tape_req <= 1'b0;
       // a word was written at this edge: advance for the next one
       if (mem_we) mem_addr <= mem_addr + 8'd1;
@@ -211,18 +208,15 @@ module escapement_host (
               host_err <= 1'b1;
           end else begin
             // ------------------------------------------------ payload bytes
+            // (the payload's words, configuration and selects: bank B, below)
             case (cmd)
               C_WRITE_IMEM, C_WRITE_TAPE: begin
                 if (idx == 4'd1) mem_addr <= rx_byte;
                 else begin
-                  word <= {word[23:0], rx_byte};
                   wcnt <= wcnt + 2'd1;
                   if (wcnt == 2'd3) begin
                     if (running) host_err <= 1'b1;
-                    else begin
-                      mem_we    <= 1'b1;
-                      mem_wdata <= {word[23:0], rx_byte};
-                    end
+                    else mem_we <= 1'b1;
                   end
                 end
               end
@@ -231,7 +225,6 @@ module escapement_host (
                   mem_addr <= rx_byte;                          // read starts now
                   if (cmd == C_READ_TAPE) tape_req <= 1'b1;
                 end else if (idx == 4'd2) begin
-                  word     <= rdat;                             // first word
                   mem_addr <= mem_addr + 8'd1;                  // prefetch next
                   wcnt     <= 2'd0;
                   if (stale) host_err <= 1'b1;
@@ -239,61 +232,25 @@ module escapement_host (
                 end else begin
                   wcnt <= wcnt + 2'd1;
                   if (wcnt == 2'd3) begin
-                    word     <= rdat;
                     mem_addr <= mem_addr + 8'd1;
                     if (stale) host_err <= 1'b1;
                     if (cmd == C_READ_TAPE) tape_req <= 1'b1;
                   end
                 end
               end
-              C_TAPE_ACK: if (idx == 4'd1) begin
-                tape_ack   <= 1'b1;
-                tape_ack_v <= rx_byte;
-              end
-              C_WRITE_CFG: if (!running) begin
-                case (idx)
-                  4'd1: ctx_enable       <= rx_byte[3:0];
-                  4'd2: entry_pcs[7:0]   <= rx_byte;
-                  4'd3: entry_pcs[15:8]  <= rx_byte;
-                  4'd4: entry_pcs[23:16] <= rx_byte;
-                  4'd5: entry_pcs[31:24] <= rx_byte;
-                  4'd6: pin_owned[7:0]   <= rx_byte;
-                  4'd7: pin_owner[15:8]  <= rx_byte;
-                  4'd8: pin_owner[7:0]   <= rx_byte;
-                  4'd9: pin_od           <= rx_byte;
-                  // v1.2 bank B; a 9-byte WRITE_CFG leaves these unchanged
-                  4'd10: begin ctx_bank <= rx_byte[3:0]; ctx_pair <= rx_byte[7:4]; end
-                  4'd11: pin_owned[12:8]   <= rx_byte[4:0];
-                  4'd12: pin_owner[25:24]  <= rx_byte[1:0];
-                  4'd13: pin_owner[23:16]  <= rx_byte;
-                  default: ;
-                endcase
-              end
+              C_TAPE_ACK: if (idx == 4'd1) tape_ack <= 1'b1;
               C_READ_DBG: begin
-                if (idx == 4'd1) begin
-                  dbg_ctx <= rx_byte[5:4];
-                  dbg_sel <= {rx_byte[6], rx_byte[3:0]};
-                end else if (idx == 4'd2) begin
-                  word <= dbg_rdata;
-                  wcnt <= 2'd0;
-                end else if (wcnt != 2'd3) wcnt <= wcnt + 2'd1;
+                if (idx == 4'd2) wcnt <= 2'd0;
+                else if (idx != 4'd1 && wcnt != 2'd3) wcnt <= wcnt + 2'd1;
               end
               C_MBX_PUSH: begin
-                if (idx == 4'd1) mctx <= rx_byte[1:0];
-                else if (idx <= 4'd5) begin
-                  word <= {word[23:0], rx_byte};
-                  if (idx == 4'd5) begin
-                    if (mbx_rx_full[mctx]) host_err <= 1'b1;
-                    else mbx_rx_push[mctx] <= 1'b1;
-                  end
+                if (idx == 4'd5) begin
+                  if (mbx_rx_full[mctx]) host_err <= 1'b1;
+                  else mbx_rx_push[mctx] <= 1'b1;
                 end
               end
               C_MBX_POP: begin
-                if (idx == 4'd1) begin
-                  mctx <= rx_byte[1:0];
-                  word <= mbx_tx_data[32*rx_byte[1:0] +: 32];
-                  if (!mbx_tx_empty[rx_byte[1:0]]) mbx_tx_pop[rx_byte[1:0]] <= 1'b1;
-                end
+                if (idx == 4'd1 && !mbx_tx_empty[rx_byte[1:0]]) mbx_tx_pop[rx_byte[1:0]] <= 1'b1;
               end
               C_IRQ_CLEAR: if (idx == 4'd1) irq_clear <= rx_byte[3:0];
               default: ;
@@ -301,6 +258,82 @@ module escapement_host (
           end
         end
       end
+    end
+  end
+
+  // ---------------------------------------------------------------- bank B (v1.7 S2)
+  // The registers written only by a payload byte: the assembled word, the configuration,
+  // the program store's write word, the debug and mailbox selects and TAPE_ACK's value,
+  // 172 flip-flops that saw every clock edge and change a few times per host command.
+  // They sit behind one clock gate, open at the edge that ends a payload byte, the only
+  // edge at which the block they came from could assign them (formal/esc_host.sby proves
+  // each equal to what that block would have loaded).
+  wire en_hb = byte_done & (idx != 4'd0);
+  wire gc_hb, ge_hb;
+`ifdef FORMAL
+`ifndef ESC_CG_FORMAL
+`define ESC_HOST_PLAIN
+`endif
+`endif
+`ifdef ESC_NO_CG
+`define ESC_HOST_PLAIN
+`endif
+`ifdef ESC_HOST_PLAIN
+  assign gc_hb = clk;
+  assign ge_hb = en_hb;
+`else
+  esc_icg cg_hb (.clk(clk), .en(en_hb), .gclk(gc_hb));
+  assign ge_hb = 1'b1;
+`endif
+  always @(posedge gc_hb or negedge rst_n) begin
+    if (!rst_n) begin
+      word <= 32'd0; mctx <= 2'd0; mem_wdata <= 32'd0; tape_ack_v <= 8'd0;
+      ctx_enable <= 4'd0; entry_pcs <= 32'd0; pin_owned <= 13'd0; pin_owner <= 26'd0;
+      pin_od <= 8'd0; ctx_bank <= 4'd0; ctx_pair <= 4'd0; dbg_ctx <= 2'd0; dbg_sel <= 5'd0;
+    end else if (ge_hb) begin
+      case (cmd)
+        C_WRITE_IMEM, C_WRITE_TAPE: if (idx != 4'd1) begin
+          word <= {word[23:0], rx_byte};
+          if (wcnt == 2'd3 && !running) mem_wdata <= {word[23:0], rx_byte};
+        end
+        C_READ_IMEM, C_READ_TAPE:                                   // first word, then each 4th byte
+          if (idx == 4'd2 || (idx != 4'd1 && wcnt == 2'd3)) word <= rdat;
+        C_TAPE_ACK: if (idx == 4'd1) tape_ack_v <= rx_byte;
+        C_WRITE_CFG: if (!running) begin
+          case (idx)
+            4'd1: ctx_enable       <= rx_byte[3:0];
+            4'd2: entry_pcs[7:0]   <= rx_byte;
+            4'd3: entry_pcs[15:8]  <= rx_byte;
+            4'd4: entry_pcs[23:16] <= rx_byte;
+            4'd5: entry_pcs[31:24] <= rx_byte;
+            4'd6: pin_owned[7:0]   <= rx_byte;
+            4'd7: pin_owner[15:8]  <= rx_byte;
+            4'd8: pin_owner[7:0]   <= rx_byte;
+            4'd9: pin_od           <= rx_byte;
+            // v1.2 bank B; a 9-byte WRITE_CFG leaves these unchanged
+            4'd10: begin ctx_bank <= rx_byte[3:0]; ctx_pair <= rx_byte[7:4]; end
+            4'd11: pin_owned[12:8]   <= rx_byte[4:0];
+            4'd12: pin_owner[25:24]  <= rx_byte[1:0];
+            4'd13: pin_owner[23:16]  <= rx_byte;
+            default: ;
+          endcase
+        end
+        C_READ_DBG: begin
+          if (idx == 4'd1) begin
+            dbg_ctx <= rx_byte[5:4];
+            dbg_sel <= {rx_byte[6], rx_byte[3:0]};
+          end else if (idx == 4'd2) word <= dbg_rdata;
+        end
+        C_MBX_PUSH: begin
+          if (idx == 4'd1) mctx <= rx_byte[1:0];
+          else if (idx <= 4'd5) word <= {word[23:0], rx_byte};
+        end
+        C_MBX_POP: if (idx == 4'd1) begin
+          mctx <= rx_byte[1:0];
+          word <= mbx_tx_data[32*rx_byte[1:0] +: 32];
+        end
+        default: ;
+      endcase
     end
   end
 endmodule
