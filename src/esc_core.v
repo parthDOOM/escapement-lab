@@ -1208,6 +1208,20 @@ module esc_core (
   always @(*) if (rst_n && run)
     ahead_b0: `ESC_AHEAD (sq == now[1:0] + 2'd1 && cq == own(sq, pair_on)
                          && nq == own(sq + 2'd1, pair_on) && fq == own(now[1:0], pair_on));
+  // v1.7 S2: the gated pipeline bank against its ungated twin (the block before S2, which
+  // loaded every edge): equal wherever a valid bit says the stage holds an instruction.
+  // B6-B9 then carry it to the decode and the operands.
+  reg [7:0]  s_p1_spc, s_p2_spc;
+  reg [31:0] s_p2_insn, s_p3_insn;
+  always @(posedge clk) begin
+    s_p1_spc <= f_pc;       s_p2_spc  <= s_p1_spc;
+    s_p2_insn <= imem_rdata; s_p3_insn <= s_p2_insn;
+  end
+  always @(*) if (rst_n) begin
+    ahead_s2a: `ESC_AHEAD (!p1v || p1_spc == s_p1_spc);
+    ahead_s2b: `ESC_AHEAD (!p2v || (p2_insn == s_p2_insn && p2_spc == s_p2_spc));
+    ahead_s2c: `ESC_AHEAD (!p3v || p3_insn == s_p3_insn);
+  end
 `undef ESC_AHEAD
 
   // driven(p): physical pin p is away from its released level (bank A: output enabled;
