@@ -42,6 +42,8 @@ module esc_core (
     input  wire         rst_n,
     input  wire         start,
     input  wire         stop,
+    input  wire [3:0]   ctx_stop,      // v1.7 (S3): stop these contexts at this edge
+    input  wire [3:0]   ctx_start,     // v1.7 (S3): restart these contexts (at their first slot)
     // configuration (static during a run)
     input  wire [3:0]   ctx_enable,
     input  wire [31:0]  entry_pcs,
@@ -53,6 +55,7 @@ module esc_core (
     // instruction memory
     output wire [7:0]   imem_addr,
     output wire         imem_re,       // D-29: this slot's fetch will be used (else no read)
+    output wire         imem_free,     // v1.7 (S3): no fetch in this cycle (a host write may go)
     input  wire [31:0]  imem_rdata,
     // pins
     input  wire [7:0]   uio_in,
@@ -636,7 +639,7 @@ module esc_core (
 
   // v1.7: p3ok, registered in X, says the instruction was fetched from its context's PC
   // as of X, which no commit changes before this one (pair mode: a guessed fetch).
-  wire commit_valid = run & p3v & p3ok & (cs_state == ST_RUN) & ~start & ~stop;
+  wire commit_valid = run & p3v & p3ok & (cs_state == ST_RUN) & ~start & ~stop & ~ctx_stop[cctx];
   wire cm_ok        = commit_valid & (outcome == OC_C);
 
   // ------------------------------------------------------------------ tape port (v1.1)
@@ -690,6 +693,46 @@ module esc_core (
     end
   endgenerate
 
+  // v1.7 (S3) live reload. CTX_STOP k: k's context sees a stop at this edge (RUN becomes
+  // HALT, FIFO and checker killed), a commit of k at it is suppressed, k's pins release and
+  // a line-unit job of k ends, as on a fault but with no record and no IRQ. CTX_START k
+  // waits for the edge whose commit slot is k's first slot (k, or min(k, k^2) when paired):
+  // nothing commits there (k is not RUNNING), so the shared latch write flops carry zeros
+  // and the frame base to k's banks as at a run start, and the next cycle is k's fetch slot.
+  // k then sees what a run started at that frame shows it (tmr = the frame base), so its
+  // certificate holds unchanged.
+  reg  [3:0]  rs_pend;
+  wire [3:0]  rs_want = rs_pend | ctx_start;
+  wire [3:0]  rs_k;                    // k restarts at this edge
+  wire [3:0]  cs_k;                    // k stops at this edge (a restart or a run start wins)
+  wire        rs_any  = |rs_k;
+  wire [31:0] rs_tmr  = {now_n[31:2], 2'b00};
+  function [1:0] first(input [1:0] k, input [3:0] pr);
+    first = pr[k] ? {1'b0, k[0]} : k;
+  endfunction
+  generate
+    for (gk = 0; gk < 4; gk = gk + 1) begin : g_rs
+      assign rs_k[gk] = run & ~start & ~stop & rs_want[gk] & (sq == first(gk[1:0], pair_on));
+      assign cs_k[gk] = ctx_stop[gk] & ~start & ~stop & ~rs_k[gk];
+    end
+  endgenerate
+
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n)              rs_pend <= 4'd0;
+    else if (start || stop)  rs_pend <= 4'd0;
+    else                     rs_pend <= rs_want & ~rs_k & ~ctx_stop;
+
+  // v1.7 (S3): the fetch slot of the coming cycle belongs to a context that is not RUNNING
+  // (states become RUN only at a start or a restart), so that cycle reads nothing and a
+  // program word written during a run may take the port. A register: the top's port select
+  // is this flop and the host's, nothing from the fetch logic.
+  reg        free_q;
+  wire [1:0] fq_n = own(now_n[1:0], pair_on);
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) free_q <= 1'b0;
+    else        free_q <= run & ~start & ~stop & (c_state[2*fq_n +: 2] != ST_RUN) & ~rs_k[fq_n];
+  assign imem_free = free_q;
+
   // ------------------------------------------------------------------ latch write data
   // v1.4 (D-40): most of the contexts' banks are latches (esc_lreg). Each copies, while
   // its gated clock is high, what was written at the last edge, from these flip-flops:
@@ -700,11 +743,11 @@ module esc_core (
   wire [57:0] q_entry;
   reg  [3:0]  q_ldk;                   // the last edge's deferred LDT write, per context
   esc_greg #(32) g_qwr (.clk(clk), .rst_n(rst_n),
-      .en(start | (commit_valid & (w_rd_we | w_sh_we | w_tx_push))),
-      .d(start ? 32'd0 : w_sh_we ? w_sh : w_tx_push ? opb : w_rd_data), .q(q_wr));
+      .en(start | rs_any | (commit_valid & (w_rd_we | w_sh_we | w_tx_push))),
+      .d((start | rs_any) ? 32'd0 : w_sh_we ? w_sh : w_tx_push ? opb : w_rd_data), .q(q_wr));
   esc_greg #(32) g_qtmr (.clk(clk), .rst_n(rst_n),
-      .en(start | (commit_valid & (w_tmr_we | w_exp_admit))),
-      .d(start ? 32'd0 : w_tmr), .q(q_tmr));
+      .en(start | rs_any | (commit_valid & (w_tmr_we | w_exp_admit))),
+      .d(start ? 32'd0 : rs_any ? rs_tmr : w_tmr), .q(q_tmr));
   esc_greg #(58) g_qent (.clk(clk), .rst_n(rst_n), .en(commit_valid & w_push),
       .d(w_entry), .q(q_entry));
   esc_greg #(32) g_qld (.clk(clk), .rst_n(rst_n), .en(ld_v), .d(tape_rdata), .q(q_ld));
@@ -719,7 +762,7 @@ module esc_core (
       .op_crc(lu_cm & (l_op == 4'd2)), .op_cfg(lu_cm & (l_op == 4'd3)),
       .op_ctx(cctx), .op_v(opb[29:0]),
       .line_ret(c_lret[lu_owner] & lu_owned), .halt_done(cm_ok & w_halt & lu_mine),
-      .kill(stop_q | (|(fault_k & lu_sel))), .rdata(tape_rdata),
+      .kill(stop_q | (|((fault_k | cs_k) & lu_sel))), .rdata(tape_rdata),
       .owned(lu_owned), .owner(lu_owner), .conf(lu_conf), .claimed(lu_claimed),
       .engaged(lu_engaged), .busy(lu_busy), .status(lu_status), .e(lu_e), .mode(lu_mode),
       .flt_owner(lu_flto), .flt_config(lu_fltc), .send_rd(lu_srd),
@@ -732,8 +775,9 @@ module esc_core (
       esc_ctx u_ctx (
           .clk         (clk),
           .rst_n       (rst_n),
-          .start_i     (start),
-          .stop_i      (stop_q),
+          .start_i     (start | rs_k[gk]),
+          .stop_i      (stop_q | cs_k[gk]),
+          .start_tmr   (start ? 32'd0 : rs_tmr),
           .run         (run),
           .now         (now),
           .now_n       (now_n),
@@ -908,7 +952,7 @@ module esc_core (
         end
     end
     for (pk = 0; pk < 4; pk = pk + 1)
-      if (fault_k[pk]) oe_n = oe_n & ~pown[13*pk +: 13];
+      if (fault_k[pk] | cs_k[pk]) oe_n = oe_n & ~pown[13*pk +: 13];
     oe_n  = oe_n & ~to_phys(lu_bank, lu_rel);
     lm    = to_phys(lu_bank, lu_drv);
     val_n = (val_n & ~lm) | (to_phys(lu_bank, lu_dval) & lm);
@@ -1148,7 +1192,7 @@ module esc_core (
   reg f_past_valid = 1'b0;
   always @(posedge clk) f_past_valid <= 1'b1;
   always @(*) if (!f_past_valid) assume (!rst_n);
-  // Configuration is static during a run (docs/11-SEMANTICS.md Â§10).
+  // Configuration is static during a run (docs/11-SEMANTICS.md Ãƒâ€šÃ‚Â§10).
   always @(posedge clk)
     if (f_past_valid && run) begin
       assume ($stable(ctx_enable));
@@ -1208,6 +1252,12 @@ module esc_core (
   always @(*) if (rst_n && run)
     ahead_b0: `ESC_AHEAD (sq == now[1:0] + 2'd1 && cq == own(sq, pair_on)
                          && nq == own(sq + 2'd1, pair_on) && fq == own(now[1:0], pair_on));
+  // v1.7 S3: a restart edge has no commit (the shared latch write flops are free for the
+  // restarted context's zeros), and a cycle given to a host program write reads nothing.
+  always @(*) if (rst_n) begin
+    assert (!rs_any || !commit_valid);
+    assert (!free_q || !imem_re);
+  end
   // v1.7 S2: the gated pipeline bank against its ungated twin (the block before S2, which
   // loaded every edge): equal wherever a valid bit says the stage holds an instruction.
   // B6-B9 then carry it to the decode and the operands.
@@ -1229,9 +1279,9 @@ module esc_core (
   wire [12:0] f_driven = {~ob_out, uio_oe};
   integer fk;
   always @(*) if (rst_n) begin
-    // P1 electrical: an open-drain pin never drives high (Â§5).
+    // P1 electrical: an open-drain pin never drives high (Ãƒâ€šÃ‚Â§5).
     assert ((pin_od & uio_oe & uio_out) == 8'd0);
-    // P2 NEVER LATE: no FIFO head is ever past its deadline (Â§6.3 LATE_HEAD invariant):
+    // P2 NEVER LATE: no FIFO head is ever past its deadline (Ãƒâ€šÃ‚Â§6.3 LATE_HEAD invariant):
     // every admitted event retires exactly at its deadline or is cancelled. Proved for
     // all time compositionally: formal/esc_ctx.sby proves it per context from P6 + P8,
     // which the esc_core.sby `pdr` task proves here (ESC_CORE_PDR leaves P2 to that).
@@ -1241,10 +1291,10 @@ module esc_core (
     // v1.7: with no context paired, the fetch is v1.6's (never a guessed PC)
     if (run && pair_on == 4'd0) assert (!f_chain && fq == now[1:0]);
     for (fk = 0; fk < 4; fk = fk + 1)
-      // P4 FIFO occupancy bounded (Â§6).
+      // P4 FIFO occupancy bounded (Ãƒâ€šÃ‚Â§6).
       assert (c_cnt[3*fk +: 3] <= 3'd4);
-    // P3 an unowned pin is never driven (Â§6.2 OWNER), and P5 a FAULTED context drives
-    // none of its pins (Â§8 release), in either bank. Each is proved in two parts, every
+    // P3 an unowned pin is never driven (Ãƒâ€šÃ‚Â§6.2 OWNER), and P5 a FAULTED context drives
+    // none of its pins (Ãƒâ€šÃ‚Â§8 release), in either bank. Each is proved in two parts, every
     // part for all time: a pin away from its released level has its OE register set
     // (here), and the OE register never covers an unowned pin (P3) or a faulted
     // context's pin (P5) (the strengthenings below). Split into one task per assertion,
@@ -1252,7 +1302,7 @@ module esc_core (
     // rediscover the second part, and their run times swung from 6 min to over an hour.
     assert ((f_driven & ~pin_oe) == 13'd0);
     // P6 admission: an accepted event is strictly ahead of its commit tick and of the
-    // FIFO tail, within the half-range horizon (Â§6.2 steps 4-5).
+    // FIFO tail, within the half-range horizon (Ãƒâ€šÃ‚Â§6.2 steps 4-5).
     // Register-level strengthening (makes P3/P5 inductive): nothing is enabled while
     // stopped; the OE register never covers an unowned pin; a faulted context's pins
     // stay released (its FIFO is empty, H3, and other contexts drive only their own
@@ -1328,7 +1378,7 @@ module esc_core (
 
   // P7 fixed slot timing: a commit observed during cycle c+1 belongs to the owner of slot
   // (c+1) mod 4 (v1.6: context (c+1) mod 4; v1.7: its partner when that one is paired and
-  // it is off), and only enabled contexts ever commit (Â§3).
+  // it is off), and only enabled contexts ever commit (Ãƒâ€šÃ‚Â§3).
   always @(posedge clk)
     if (f_past_valid && rst_n && $past(rst_n) && dbg_commit_valid && run && $past(run)) begin
       assert (dbg_commit_ctx == own(now[1:0], pair_on));
