@@ -83,6 +83,41 @@ buys area, 13% of the design, not power. `formal/esc_lreg.sby` proves the latch 
 to an enable flip-flop under its input contract, and the core proof shows every bank
 meets it (docs/04-VERIFICATION.md).
 
+### D-47: the rest of the floor (v1.7)
+
+A per-instance report of v1.6's stopped chip (`report_power -instances` on the same VCD,
+each flip-flop named by its output net, each leaf clock buffer's power split over the cells
+it drives) showed where its 2.93 mW went:
+
+| v1.6, stopped | power | share |
+| --- | ---: | ---: |
+| free-running flip-flops of the contexts' main register blocks, with their leaf clock | 1.13 mW | 38.5% |
+| host interface (configuration, words, SPI state) | 0.33 mW | 11.2% |
+| clock tree trunk | 0.31 mW | 10.6% |
+| pipeline data registers (and other unnamed flip-flops) | 0.46 mW | 15.6% |
+| capture unit | 0.26 mW | 8.8% |
+| pins, first-fault record, digest, clock-gate latches, other | 0.44 mW | 15.2% |
+
+Every free-running flip-flop costs about 1.31 µW in its clock pin and 0.33 µW of leaf clock,
+whether or not it changes; behind a closed gate it costs nothing. So v1.7 gates:
+
+| bank | flip-flops | enable |
+| --- | ---: | --- |
+| context commit block (lc, PC, LR, flags, IRQ code, telemetry) | 62 × 4 | start, a commit |
+| context wait-full counter | 16 × 4 | start, a WAIT on a full FIFO |
+| context checker (active, mask, level, mode, remaining, pass, fail) | 42 × 4 | start, checker active, head due |
+| context FIFO control (head, count, due, late, registered head) | 33 × 4 | start, kill, due, late, an entry queued, a push |
+| host configuration, words, selects | 172 | the end of a payload byte |
+| host tape word | 32 | its fetch granted |
+| tick counter | 32 | start, a run without a stop |
+| first-fault record | 48 | start, the first fault |
+| capture records; configuration and overflow tick | 64; 59 | a record staged or capture on; start, CAPT, capture on |
+| pipeline data (fetched words and PCs, decode, operands) | 198 | start, run |
+
+Left on the clock: context state, IRQ pending and mailbox counts (8 per context), the SPI
+shift state and strobes, the input synchronisers (a start must see current pins), pins,
+digest and the capture pointers. [Results: measure, stopped and uart_tx, as in §3.]
+
 ### D-29b: SRAMs read only on demand
 
 - **Program store.** It is read only for a slot whose context is RUNNING (`imem_re =

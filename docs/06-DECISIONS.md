@@ -321,6 +321,23 @@ WS2812, DShot, I2C fast mode, SPI controller and CAN transmit; timer-bound firmw
 unchanged. A trial layout met 20 ns at the slow corner down to 19.2 ns (v1.6: 19.7 ns),
 with the power estimate 1.4% higher.
 
+**D-47 Gate what a stopped chip still clocks (v1.7).** D-29 gated the banks written rarely;
+1,464 of v1.6's 2,391 flip-flops still saw every edge, and per instance they were most of a
+stopped chip's 2.93 mW: each costs about 1.31 µW in its clock pin and 0.33 µW in its leaf
+of the clock tree whether or not it changes ([power](15-POWER.md) §2). The largest group
+was a context's main register block (line counter, PC, flags, FIFO control, checker,
+telemetry), 38% of the stopped figure, then the host's configuration and data words, the
+capture unit, the pipeline's data registers, the tick counter and the first-fault record.
+v1.7 puts about 1,200 of them behind clock gates. Each gate's enable covers every way its
+bank can change and is built from flip-flops or from signals the D-29 banks already use, so
+no enable lengthens a path the layout did not already have. Two banks are deliberately
+inexact: a FIFO's registered head is not reloaded while the FIFO is empty, and the
+pipeline's data registers hold while the chip is stopped; nothing reads either then. The
+exact banks are proved equal to v1.6's ungated block at every chip output and SRAM input
+(`formal/equiv.sh`, RTL against RTL with the standard-cell gates); the two inexact
+ones are proved equal wherever they are read (a shadow of the old block in
+`esc_ctx.v`, and `ahead_s2a-c` in `esc_core.v`). Stopped power: [measure] (v1.6: 2.93 mW).
+
 ## Power and timing margin
 
 **D-29 Measure power, then cut what dominates.** On the first v1.1 netlist, with
