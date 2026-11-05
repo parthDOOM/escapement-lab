@@ -226,6 +226,12 @@ module esc_core (
   endfunction
   reg  [1:0]  sq, cq, nq, fq;
   wire [1:0]  cctx    = cq;
+  // v1.7 (S2 timing): cq_r, equal to cq at every edge (ahead_b0r), for the registers that copy
+  // the committing context as it is (first-fault record, line unit owner, deferred LDT, debug
+  // commit record). Behind S2's clock gates those capture later than cq launches, and hold
+  // repair padded cq's own net, which also starts the commit datapath. Counted from now, not
+  // from sq, so synthesis cannot merge it with cq.
+  reg  [1:0]  cq_r;
   wire [31:0] insn    = p3_insn;
 
   wire [31:0] cs_r0   = c_r0[32*cctx +: 32];
@@ -767,7 +773,7 @@ module esc_core (
       .op_send(cm_ok & d_op[I_SEND] & w_push),
       .op_off(lu_cm & (l_op == 4'd0)), .op_recv(lu_cm & (l_op == 4'd1)),
       .op_crc(lu_cm & (l_op == 4'd2)), .op_cfg(lu_cm & (l_op == 4'd3)),
-      .op_ctx(cctx), .op_v(opb[29:0]),
+      .op_ctx(cq_r), .op_v(opb[29:0]),
       .line_ret(c_lret[lu_owner] & lu_owned), .halt_done(cm_ok & w_halt & lu_mine),
       .kill(stop_q | (|((fault_k | cs_k) & lu_sel))), .rdata(tape_rdata),
       .owned(lu_owned), .owner(lu_owner), .conf(lu_conf), .claimed(lu_claimed),
@@ -984,7 +990,7 @@ module esc_core (
       ld_v <= 1'b0; ld_ctx <= 2'd0; ld_rd <= 2'd0; q_ldk <= 4'd0;
     end else begin
       ld_v   <= ~start & cm_ok & d_op[I_LDT];
-      ld_ctx <= cctx;
+      ld_ctx <= cq_r;
       ld_rd  <= f_rd;
       q_ldk  <= (ld_v & ~start) ? (4'd1 << ld_ctx) : 4'd0;
       if (start) begin
@@ -999,7 +1005,7 @@ module esc_core (
   // ------------------------------------------------------------------ sequential
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      run <= 1'b0; sq <= 2'd1; cq <= 2'd1; nq <= 2'd2; fq <= 2'd0;
+      run <= 1'b0; sq <= 2'd1; cq <= 2'd1; cq_r <= 2'd1; nq <= 2'd2; fq <= 2'd0;
       p3ok <= 1'b1; lu_bank <= 1'b0;
       pin_val <= 13'd0; pin_oe <= 13'd0;
       s1 <= 13'd0; s2 <= 13'd0;
@@ -1023,7 +1029,7 @@ module esc_core (
 
       // observation
       dbg_commit_valid   <= commit_valid;
-      dbg_commit_ctx     <= cctx;
+      dbg_commit_ctx     <= cq_r;
       dbg_commit_pc      <= cs_pc;
       dbg_commit_insn    <= insn;
       dbg_commit_outcome <= outcome;
@@ -1031,16 +1037,19 @@ module esc_core (
       if (start) begin
         sq <= START_NOW[1:0] + 2'd1;
         cq <= own(START_NOW[1:0] + 2'd1, pair_on);
+        cq_r <= own(START_NOW[1:0] + 2'd1, pair_on);
         nq <= own(START_NOW[1:0] + 2'd2, pair_on);
         fq <= own(START_NOW[1:0], pair_on);
       end else if (run && !stop) begin
         sq <= sq + 2'd1;
         cq <= own(sq + 2'd1, pair_on);
+        cq_r <= own(now_n[1:0] + 2'd1, pair_on);        // = own(sq + 1) (ahead_b0)
         nq <= own(sq + 2'd2, pair_on);
         fq <= own(now_n[1:0], pair_on);
       end else begin
         sq <= dbg_sel_ctx;
         cq <= dbg_sel_ctx;
+        cq_r <= dbg_sel_ctx;
         nq <= dbg_sel_ctx + 2'd1;
         fq <= now[1:0];
       end
@@ -1109,7 +1118,7 @@ module esc_core (
   reg [47:0] ff_d;
   always @* begin
     if (start)        ff_d = 48'd0;
-    else if (ff_cm)   ff_d = {f_cause, f_sub, cctx, cs_pc, now};
+    else if (ff_cm)   ff_d = {f_cause, f_sub, cq_r, cs_pc, now};
     else if (lu_cfgf) ff_d = {FC_ADMIT, lu_flto ? AS_OWNER : AS_CONFIG, lu_owner, c_pc[8*lu_owner +: 8], now};
     else              ff_d = {FC_LATE, 3'd0, late_ctx, c_pc[8*late_ctx +: 8], now};
   end
@@ -1259,6 +1268,8 @@ module esc_core (
   always @(*) if (rst_n && run)
     ahead_b0: `ESC_AHEAD (sq == now[1:0] + 2'd1 && cq == own(sq, pair_on)
                          && nq == own(sq + 2'd1, pair_on) && fq == own(now[1:0], pair_on));
+  always @(*) if (rst_n)
+    ahead_b0r: `ESC_AHEAD (cq_r == cq);
 `ifdef ESC_NI
   generate
     for (gk = 0; gk < 4; gk = gk + 1) begin : g_ni
