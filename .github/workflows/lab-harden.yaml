@@ -1,0 +1,40 @@
+name: lab-harden
+
+# Private experiments: one trial harden of this branch (scripts/local-harden.sh, the CI gds
+# job's exact inputs, or the shuttle's with .lab-flow = ttihp27a), no precheck. Optional LibreLane overrides, one KEY=JSON per line, in
+# .lab-extra. Keeps only what the sign-off sweep and power need (7 days).
+
+on:
+  push:
+    branches: ['lab/**']
+  workflow_dispatch:
+
+jobs:
+  harden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: harden
+        run: |
+          mkdir -p "$HOME/eda/venv/bin"
+          ln -sf "$(command -v python3.11)" "$HOME/eda/venv/bin/python3.11"
+          extra=(); [ -f .lab-extra ] && mapfile -t extra < .lab-extra
+          # .lab-flow: pre (default) or ttihp27a (scripts/local-harden.sh FLOW)
+          export FLOW=$(cat .lab-flow 2>/dev/null || echo pre); echo "FLOW=$FLOW"
+          bash scripts/local-harden.sh --tag lab OPENROAD_THREADS=4 "${extra[@]}"
+      - name: keep the sign-off inputs
+        if: always()
+        run: |
+          tar czf lab.tgz --ignore-failed-read runs/lab/final/nl runs/lab/final/spef/nom \
+            runs/lab/final/metrics.json runs/lab/*-openroad-stapostpnr/nom_*/*.rpt || true
+          ls -la lab.tgz || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lab-harden
+          path: lab.tgz
+          retention-days: 7
