@@ -22,6 +22,8 @@
   "//": "rated maximum (50 MHz, D-5; v1.5: 30 ns, 33 MHz); the default clock stays 40 ns ==",
   "//": "25 MHz (info.yaml).",
   "CLOCK_PERIOD": 20,
+  "//": "LibreLane 3.1.0.dev4 (the ttihp27a flow) changed the default SYNTH_STRATEGY from AREA 0 to DELAY 4; v1.2-v1.6 were synthesised with AREA 0, and DELAY 4 adds ~100,000 um2 of buffering that 6x4 cannot place.",
+  "SYNTH_STRATEGY": "AREA 0",
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "//": "v1.2: 0.2 after CTS (was 0.1), then a second hold repair after global routing.",
