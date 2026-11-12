@@ -76,8 +76,8 @@
     "RM_IHPSG13_1P_256x32_c2_bm_bist": {
       "instances": {
         "u_tape.sram": {
-          "location": [821.28, 588.06],
-          "orientation": "N"
+          "location": [12, 3.78],
+          "orientation": "FS"
         }
       },
       "gds": ["dir::../macro/RM_IHPSG13_1P_256x32_c2_bm_bist/RM_IHPSG13_1P_256x32_c2_bm_bist.gds"],
@@ -93,7 +93,7 @@
     "RM_IHPSG13_1P_1024x32_c2_bm_bist": {
       "instances": {
         "u_sram.g_whole.u0.sram": {
-          "location": [12, 3.78],
+          "location": [1293.36, 3.78],
           "orientation": "FS"
         }
       },
@@ -110,7 +110,7 @@
     "escapement_art": {
       "instances": {
         "u_art": {
-          "location": [1206.72, 3.78],
+          "location": [464.88, 3.78],
           "orientation": "N"
         }
       },
