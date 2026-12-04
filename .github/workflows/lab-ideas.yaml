@@ -19,7 +19,6 @@ on:
 jobs:
   puzzle:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -85,7 +84,6 @@ jobs:
 
   gds-equiv:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
     permissions:
       contents: read
     steps:
