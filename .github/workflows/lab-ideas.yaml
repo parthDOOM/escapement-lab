@@ -1,0 +1,155 @@
+name: lab-ideas
+
+# Lab trial (private repository, lab branch only) of next-ideas' new CI steps, run the way
+# test.yaml and gds.yaml run them, before they go anywhere public:
+#   puzzle     the puzzle's files fetched at pinned commits and its netlist rebuilt
+#              (test/puzzle/fetch.sh), the whole software suite with PUZZLE_REPO set, and
+#              the puzzle chip's proofs with their controls (test/puzzle/prove_all.sh);
+#   gds-equiv  the GDS read back with KLayout, compared, its two controls, and proved equal to
+#              the RTL (formal/gds_equiv.sh), then the non-interference microscope on that
+#              read-back (test/microscope).
+# gds-equiv uses version 3.4's sign-off files (GDS sha256 fa61a9b4...), a release asset of
+# this repository, instead of a fresh harden (hours, and the shuttle action's large logs).
+
+on:
+  push:
+    branches: ['lab/next-ideas']
+  workflow_dispatch:
+
+jobs:
+  puzzle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - uses: ./.github/actions/iverilog
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt pytest-xdist==3.8.0
+
+      - name: Install sigrok-cli and the outside judges' tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y sigrok-cli tshark rtl-433 \
+            g++ libglib2.0-dev python3-dev
+          bash test/cosim/outside_decoders.sh
+
+      - name: The puzzle's files
+        run: |
+          python3 -m venv /tmp/kl && /tmp/kl/bin/pip install -q klayout==0.30.12
+          PYTHON=/tmp/kl/bin/python bash test/puzzle/fetch.sh $PWD/puzzle
+
+      - name: Software tests
+        env:
+          PUZZLE_REPO: ${{ github.workspace }}/puzzle
+        run: |
+          mkdir -p results
+          make sw-test PYTEST_ARGS="--junitxml=$PWD/results/sw.xml -rs"
+
+      - name: Software test counts
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'EOF'
+          import xml.etree.ElementTree as ET
+          s = ET.parse("results/sw.xml").getroot()
+          s = s if s.tag == "testsuite" else s[0]
+          print({k: s.get(k) for k in ("tests", "failures", "errors", "skipped", "time")})
+          EOF
+
+      - uses: ./.github/actions/oss-cad-suite
+        with:
+          tools: yosys yosys-abc
+
+      - name: Puzzle chip proofs
+        run: |
+          set -o pipefail
+          bash test/puzzle/prove_all.sh $PWD/puzzle results/puzzle-proofs | tee results/puzzle-proofs.log
+
+      - name: Upload results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: lab-puzzle
+          path: |
+            results/sw.xml
+            results/puzzle-proofs.log
+            results/puzzle-proofs/*.log
+          retention-days: 7
+
+  gds-equiv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Version 3.4's sign-off files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v34-signoff-files --repo ${{ github.repository }} -p 'v34-signoff-files.zip' -D /tmp
+          mkdir -p runs/wokwi/final/gds runs/wokwi/final/def runs/wokwi/final/nl
+          unzip -q /tmp/v34-signoff-files.zip -d /tmp/v34
+          mv /tmp/v34/tt_um_escapement.gds runs/wokwi/final/gds/
+          mv /tmp/v34/tt_um_escapement.def runs/wokwi/final/def/
+          mv /tmp/v34/tt_um_escapement.nl.v runs/wokwi/final/nl/
+          echo "fa61a9b4751419895a7d3611efcdfe0c1fc1223f1d456508ff0e65f2e8e97183  runs/wokwi/final/gds/tt_um_escapement.gds" | sha256sum -c
+
+      - name: Standard-cell liberty at the pinned PDK commit
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK equiv-pdk
+          cd equiv-pdk
+          git sparse-checkout set --no-cone '/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/'
+          git checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+
+      # yosys and ABC only, so the suite's Python does not shadow the job's
+      - uses: ./.github/actions/oss-cad-suite
+        with:
+          tools: yosys yosys-abc
+
+      # the step as gds.yaml has it
+      - name: GDS read back, cells by geometry, and its equivalence
+        run: |
+          set -o pipefail
+          git -C equiv-pdk sparse-checkout add '/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/gds/'
+          python3 -m venv /tmp/kl && /tmp/kl/bin/pip install -q klayout==0.30.12
+          PYTHON=/tmp/kl/bin/python PDK_ROOT="$PWD/equiv-pdk" bash formal/gds_equiv.sh runs/wokwi 2>&1 | tee gds-equiv.log
+
+      - name: Setup python
+        if: ${{ !cancelled() }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: The microscope on that read-back
+        if: ${{ !cancelled() }}
+        run: |
+          pip install -q -r test/requirements.txt
+          set -o pipefail
+          LIB=equiv-pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
+          python test/microscope/microscope.py formal/gds_equiv_build/extracted.json $LIB \
+            runs/wokwi/final/def/tt_um_escapement.def -o microscope 2>&1 | tee microscope.log
+          python test/microscope/figure.py microscope/microscope.json \
+            runs/wokwi/final/def/tt_um_escapement.def --numbers | tee -a microscope.log
+
+      - name: Upload logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: lab-gds-equiv
+          path: |
+            gds-equiv.log
+            formal/gds_equiv_build/*.log
+            formal/gds_equiv_build/equiv/*.log
+            microscope.log
+            microscope/microscope.json
+          retention-days: 7
