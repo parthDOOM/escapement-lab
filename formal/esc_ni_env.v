@@ -67,15 +67,21 @@ module esc_ni_env (
   // 4.0: the other pair may have an understudy. j's own pair has none here: a stop of its other
   // context is not hidden from it (docs/11 9.1); formal/esc_under.sby covers that pair.
   (* anyconst *) reg [1:0]  ctx_under;
+  // pair q has an understudy (esc_core.v und), and the context in whose commit cycles the unit of owner o works
+  wire [3:0] pr_on  = ctx_pair & ~{ctx_enable[1:0], ctx_enable[3:2]};
+  wire [1:0] pr_und = ctx_under & {&ctx_enable[3:2], &ctx_enable[1:0]} & {pr_on[3] ~^ pr_on[2], pr_on[1] ~^ pr_on[0]};
+  function [1:0] unit_of(input [1:0] o);
+    unit_of = {o[1], o[0] | pr_und[o[1]]};
+  endfunction
 `ifndef ESC_NI_UNDER
-  always @(*) assume (!ctx_under[j[1]] || !ctx_enable[j] || !ctx_enable[j ^ 2'd1]);
+  always @(*) assume (!pr_und[j[1]]);
   wire [3:0]   js = jb;                                       // the host lanes that reach j
 `else
   // esc_under_ni.sby: j is an understudy, and its lead is one of the contexts whose program, faults, stops and
   // restarts are free in each copy. The host's words, pops and clears for the pair go to the lead's lane, so
   // that lane is the same in both. The host uses it only when its port shows room or a word (docs/11 9.1), and
   // j itself is not restarted (its restart may wait for its lead's).
-  always @(*) assume (j[0] && ctx_under[j[1]] && ctx_enable[j] && ctx_enable[j ^ 2'd1]);
+  always @(*) assume (j[0] && pr_und[j[1]]);
   wire [3:0]   js = jb | (jb >> 1);
   always @(*) begin
     assume ((cstart_a & jb) == 4'd0);
@@ -84,7 +90,7 @@ module esc_ni_env (
   end
 `endif
   wire [3:0]   rfa, rfb, tea, teb;
-  wire [78:0]  una, unb;
+  wire [92:0]  una, unb;
 `ifdef ESC_NI_UNITS
   // 3.4: j may use the line unit (u_line) and/or the monitor (u_mon) that no other context
   // claims (the header)
@@ -201,7 +207,7 @@ module esc_ni_env (
     inv_kpin: assert (((una[59:8] | unb[59:8]) & {4{own_j}}) == 52'd0);
 `else
     // (esc_core.v f_und: the understudy's own copy of the pair's pins, its host strobes and its inputs)
-    ni_pins:  assert (((una[33:8] ^ unb[33:8]) & {own_j, own_j}) == 26'd0);
+    if (!u_line || una[2 + j]) ni_pins: assert (((una[33:8] ^ unb[33:8]) & {own_j, own_j}) == 26'd0);
     inv_und:  assert (una[72:60] == unb[72:60]
                       && {una[77 + j[1]], una[75 + j[1]], una[73 + j[1]]} == {unb[77 + j[1]], unb[75 + j[1]], unb[73 + j[1]]});
 `endif
@@ -324,12 +330,36 @@ module esc_ni_env (
   // (esc_ni_units.sby tooth, ESC_NI_UNITS_TOOTH) drops it, and must fail.
 `ifndef ESC_NI_UNITS_TOOTH
   always @(*) if (!init) begin
+`ifndef ESC_NI_UNDER
     if (u_line && a_run && a_p3v && a_cq != j) assume (!a_d_op[49]);
     if (u_line && b_run && b_p3v && b_cq != j) assume (!b_d_op[49]);
+`else
+    if (u_line && a_run && a_p3v && a_cq[1] != j[1]) assume (!a_d_op[49]);
+    if (u_line && b_run && b_p3v && b_cq[1] != j[1]) assume (!b_d_op[49]);
+`endif
     if (u_mon  && a_run && a_p3v && a_cq != j) assume (!a_d_op[51]);
     if (u_mon  && b_run && b_p3v && b_cq != j) assume (!b_d_op[51]);
   end
 `endif
+`endif
+`ifdef ESC_NI_UNDER
+  // (esc_core.v f_und: drv_s at [80:79], lu_unlike at [82:81], live at [5:2]; I_LINE is d_op[49])
+  always @(*) if (!init) begin
+    if (!u_line && a_run && a_p3v && a_cq == (j ^ 2'd1)) assume (!a_d_op[49]);
+    if (!u_line && b_run && b_p3v && b_cq == (j ^ 2'd1)) assume (!b_d_op[49]);
+`ifndef ESC_NI_UNDER_TOOTH
+    if (u_line && a_run && !una[79 + j[1]]) assume (!una[81 + j[1]]);
+    if (u_line && b_run && !unb[79 + j[1]]) assume (!unb[81 + j[1]]);
+`endif
+`ifdef ESC_NI_UNITS
+    // the two copies are two ways one run can go on, so a run starts from the same chip: the unit's registers that a
+    // start leaves (its configuration words, not read before the next CONFIG) are what the runs before left there
+    if (u_line && start) assume (st_la == st_lb);
+`endif
+  end
+  wire j_live = una[2 + j];                                    // j has not ended (the same in both copies: ni_live)
+`else
+  wire j_live = 1'b1;
 `endif
   wire j_p1 = a_run && own(a_sq + 2'd2, pair_on) == j;
   wire j_p2 = a_run && a_nq == j;
@@ -367,12 +397,31 @@ module esc_ni_env (
     inv_rsu:   assert (!a_rs_pend[j]);                      // (j is not restarted: the assumption above)
 `endif
     inv_tpast: assert (a_tm_past[j] == b_tm_past[j]);
+`ifndef ESC_NI_UNDER
     if (!u_line) inv_lu: assert (!(a_lu_owned && a_lu_owner == j) && !(b_lu_owned && b_lu_owner == j));
+`else
+    if (!u_line) inv_lu: assert (!(a_lu_owned && a_lu_owner[1] == j[1]) && !(b_lu_owned && b_lu_owner[1] == j[1]));
+    // (nor is a request of the lead on its way: esc_core.v f_und [92], in j's cycle)
+    if (!u_line && a_run && a_cq == j) inv_ev: assert (!una[92] && !unb[92]);
+`endif
     if (!u_mon)  inv_mon: assert (!a_mon_sel[j] && !b_mon_sel[j]);
 `ifdef ESC_NI_UNITS
     // 3.4: a unit j may use belongs to j or to no one, and is in the same state in both copies
+`ifndef ESC_NI_UNDER
     if (u_line) inv_luj: assert ((!a_lu_owned || a_lu_owner == j) && (!b_lu_owned || b_lu_owner == j));
+    if (u_line) inv_evj: assert (!una[92] && !unb[92]);              // no request of another pair's lead on its way
+`else
+    if (u_line && a_run && a_cq[1] != j[1]) inv_evj: assert (!una[92] && !unb[92]);
+    if (u_line) inv_luj: assert ((!a_lu_owned || a_lu_owner == {j[1], 1'b0}) && (!b_lu_owned || b_lu_owner == {j[1], 1'b0}));
+    ni_live: assert (una[2 + j] == unb[2 + j]);
+    inv_run: assert (ctx_ja[571 + GR +: 2] != 2'd1 || una[2 + j]);   // a RUNNING context of the pair is live
+`endif
+`ifdef ESC_NI_UNDER
+    // (an understudy's: during a run, until it ends itself. The unit then goes on or not as its lead does)
+    if (u_line && a_run && j_live) inv_lst: assert (st_la == st_lb);
+`else
     if (u_line) inv_lst: assert (st_la == st_lb);
+`endif
     if (u_mon)  inv_monj: assert ((a_mon_sel & ~jb) == 4'd0 && (b_mon_sel & ~jb) == 4'd0);
     if (u_mon)  inv_mst: assert (st_ma == st_mb);
 `endif
@@ -384,18 +433,19 @@ module esc_ni_env (
         || (lua[3:1] == 3'd1 && lua[19:4] == 16'd0));
     if (b_run && b_lu_owned) inv_lub_b: assert (lub[0] == ctx_bank[b_lu_owner]
         || (lub[3:1] == 3'd1 && lub[19:4] == 16'd0));
+    // (4.0: for a pair with an understudy, the understudy's: unit_of)
     // the line unit takes the tape port only in its owner's commit cycles (TX/RX in own_cyc;
     // CONFIG and CRC words 4k cycles after the owner's op), so never in j's: j's LDT/STT
     // never waits for another context's unit
-    if (a_run && lua[20]) inv_port_a: assert (a_lu_owned && a_cq == a_lu_owner);
-    if (b_run && lub[20]) inv_port_b: assert (b_lu_owned && b_cq == b_lu_owner);
+    if (a_run && lua[20]) inv_port_a: assert (a_lu_owned && a_cq == unit_of(a_lu_owner));
+    if (b_run && lub[20]) inv_port_b: assert (b_lu_owned && b_cq == unit_of(b_lu_owner));
     // what makes it carry: a CONFIG or CRC job counts el from the edge after its op, which
     // committed in one of the owner's slots, so own(now - el) is the owner; TX/RX use the port
     // in own_cyc, the owner's own slot, which an enabled owner never lends to its partner
     if (a_run && (lua[3:1] == 3'd1 || lua[3:1] == 3'd6))
-      inv_el_a: assert (a_lu_owned && own(a_now[1:0] - lua[22:21], pair_on) == a_lu_owner);
+      inv_el_a: assert (a_lu_owned && own(a_now[1:0] - lua[22:21], pair_on) == unit_of(a_lu_owner));
     if (b_run && (lub[3:1] == 3'd1 || lub[3:1] == 3'd6))
-      inv_el_b: assert (b_lu_owned && own(b_now[1:0] - lub[22:21], pair_on) == b_lu_owner);
+      inv_el_b: assert (b_lu_owned && own(b_now[1:0] - lub[22:21], pair_on) == unit_of(b_lu_owner));
     if (a_lu_owned) inv_en_a: assert (ctx_enable[a_lu_owner]);
     if (b_lu_owned) inv_en_b: assert (ctx_enable[b_lu_owner]);
   end

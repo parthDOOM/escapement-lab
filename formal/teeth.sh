@@ -230,7 +230,7 @@ tooth f-se0end  esc_line.v "s/wire        e_eop  = (rx_go \& eopw \& (~se0 |/wir
 tooth f-eopj    esc_line.v "s/wire        bad_eop = fast_rx \& (~x | view\[c_n\]);/wire        bad_eop = 1'b0;/" "bad_eop = 1'b0;" esc_line.sby bmc 3600
 tooth cfg-sel   esc_line.v "s/sel <= 4'd1 << op_ctx;/sel <= 4'd1;/" "sel <= 4'd1; end" esc_line.sby bmc 3600
 tooth cfg-early esc_line.v "s/    else if (!lu_hold) {own_bad_q, v_norm_q, v_ext_q, v_fs_q, w3x_q} <=/    else if (!lu_hold \&\& el == 12'd0) {own_bad_q, v_norm_q, v_ext_q, v_fs_q, w3x_q} <=/" "!lu_hold && el == 12'd0) {own_bad_q" esc_line.sby bmc 3600
-tooth ni-stop   esc_core.v 's/& ~ctx_stop\[cctx\];/\& ~(|ctx_stop);/' '& ~(|ctx_stop);' esc_ni_ind.sby base 10800
+tooth ni-stop esc_core.v 's/~stop \& ~ctx_stop\[cctx\]$/~stop \& ~(|ctx_stop)/' '~stop & ~(|ctx_stop)$' esc_ni_ind.sby base 10800
 tooth c6-grant  project.v 's/assign     imem_wgnt = imem_wpend & (core_imem_free | ~running);/assign     imem_wgnt = imem_wpend;/' 'imem_wgnt = imem_wpend;' esc_top.sby prove 600
 tooth c6-page   escapement_host.v "s/C_IMEM_PAGE: if (idx == 5'd1 \&\& wslot) mem_page <= rx_byte\[1:0\];/C_IMEM_PAGE: if (idx == 5'd1) mem_page <= rx_byte[1:0];/" "C_IMEM_PAGE: if (idx == 5'd1) mem_page <= rx_byte" esc_host.sby prove 1800
 # X1..X10 (formal/esc_host_check.sby): one tooth per command class; each runs the task
@@ -305,12 +305,12 @@ tooth c-st      esc_ctx.v 's/wire en_st = start_i | stop_i | fault | h_irq_clear
 tooth g-now     esc_core.v 's/\.en(start | (run \& ~stop \& (\&now\[3:0\])))/.en(start | (run \& ~stop \& (now[3:0] == 4'"'"'d14)))/' "(now\[3:0\] == 4'd14)" esc_gate.sby kind 600
 tooth g-pin     esc_pins.v 's/(run \& ((|c_drv) | (|dead_k) |/(run \& ((|c_drv) |/' '(run & ((|c_drv) | (|rs_k)' esc_gate.sby kind 600
 # 4.0: the pin registers and the driver's rules against the model of sec. 5 and 9.1 (formal/esc_pins_env.v)
-tooth pn-late   esc_pins.v 's/(un_val \& by_u) | (k_val \& ~by_u);/(un_val \& by_u) | (val_n \& shared \& ~by_u);/' 'val_n & shared & ~by_u' esc_pins.sby bmc 600
+tooth pn-late esc_pins.v 's/((val_n \& ~shared) | (un_val \& by_u) | (k_val \& ~by_u))/((val_n \& ~shared) | (un_val \& by_u) | (val_n \& shared \& ~by_u))/' 'val_n & shared & ~by_u' esc_pins.sby bmc 600
 tooth pn-drv    esc_pins.v 's/(l\[d\] | ~l\[~d\] ? d : ~d)/(l[d] ? d : ~d)/' '(l\[d\] ? d' esc_pins.sby bmc 600
 tooth pn-swap   esc_pins.v 's/wire       d = drv\[p\] ^ sw_go\[p\];/wire       d = drv[p];/' 'd = drv\[p\];' esc_pins.sby bmc 600
 tooth pn-both   esc_pins.v 's/und\[p\] \& ~rs_both\[p\] \&/und[p] \&/' 'drv_n\[p\] = und\[p\] & (l' esc_pins.sby bmc 600
-tooth pn-dif    esc_pins.v "s/ | (k_oe \& un_oe \& (k_val ^ un_val));/;/" 'unlike = (k_oe ^ un_oe);' esc_pins.sby bmc 600
-tooth pn-claim  esc_pins.v "s/c_dmask\[8\*k +: 8\] \& ~(lu_sel\[k\] ? lu_claimed : 8'd0))/c_dmask[8*k +: 8])/" 'to_phys(ctx_bank\[k\], c_dmask\[8\*k +: 8\])' esc_pins.sby bmc 600
+tooth pn-dif esc_pins.v 's/((k_oe ^ un_oe) | (k_oe \& un_oe \& (k_val ^ un_val)))/(k_oe ^ un_oe)/' 'unlike = (k_oe ^ un_oe) &' esc_pins.sby bmc 600
+tooth pn-claim esc_pins.v 's/~(lu_sel\[k\] ? lu_claimed | (is_u\[k\] ? lu_claim_u : 8.d0) : 8.d0)/8'"'"'hFF/' "& 8'hFF" esc_pins.sby bmc 600
 tooth pn-stop   esc_pins.v 's/stop | (run \& ((|c_drv)/stop | (((|c_drv)/' 'stop | (((|c_drv)' esc_pins.sby bmc 600
 tooth pn-view   esc_pins.v 's/is_u\[k\] ? s3 : psync)/psync)/' 'to_logical(ctx_bank\[k\], psync)' esc_pins.sby bmc 600
 tooth g-dgp     esc_core.v 's/\.en(start | (run \& ~stop \& dg_mv))/.en(start | (run \& dg_mv))/' 'start | (run & dg_mv)' esc_gate.sby kind 600
@@ -322,7 +322,7 @@ tooth g-hsmp    esc_pins.v 's/) g_hsmp (\.clk(clk), \.rst_n(rst_n), \.en(lu_owne
 tooth e-dir     esc_ctx.v 's/h_pl\[15\] ? {ish_base\[30:0\], s_bit}    \/\/ MSB-first/~h_pl[15] ? {ish_base[30:0], s_bit}    \/\/ MSB-first/' '~h_pl\[15\] ? {ish_base\[30:0\], s_bit}' esc_ctx.sby kind 600
 tooth e-geti    esc_ctx.v 's/wire \[31:0\] ish_base  = (cm_ok \& w_geti) ? 32.d0 : o_ish;/wire [31:0] ish_base  = o_ish;/' 'wire \[31:0\] ish_base  = o_ish;' esc_ctx.sby kind 600
 # Y1-Y9: the tape memory path (esc_core.sby tape_bmc, formal/esc_tape_ref.v; esc_host.sby tape)
-tooth y-prio    esc_core.v 's/assign tape_addr  = lu_port ? lu_paddr : lu_cmc ? opb\[7:0\]/assign tape_addr  = tp_busy ? (opb[7:0] + f_imm16[7:0]) : lu_port ? lu_paddr : lu_cmc ? opb[7:0]/' 'tape_addr  = tp_busy ?' esc_core.sby tape_bmc 3600
+tooth y-prio esc_core.v 's/assign tape_addr  = lu_port ? lu_paddr :/assign tape_addr  = tp_busy ? (opb[7:0] + f_imm16[7:0]) : lu_port ? lu_paddr :/' 'tape_addr  = tp_busy ?' esc_core.sby tape_bmc 3600
 tooth y-drop    esc_core.v 's/\.busy(tp_busy | lu_tb | tape_host_we)/.busy(lu_tb | tape_host_we)/' '.busy(lu_tb | tape_host_we)' esc_core.sby tape_bmc 3600
 tooth y-late    escapement_host.v 's/esc_greg #(32) g_tdata (.clk(clk), .rst_n(rst_n), .en(gnt_d)/esc_greg #(32) g_tdata (.clk(clk), .rst_n(rst_n), .en(tape_gnt)/' '.en(tape_gnt), .d(mem_rdata)' esc_host.sby tape 1800
 tooth y-hdrain  esc_core.v 's/\.busy(tp_busy | lu_tb | tape_host_we)/.busy(tp_busy | lu_tb)/' '.busy(tp_busy | lu_tb)' esc_core.sby tape_bmc 3600
@@ -349,8 +349,8 @@ s5_tooth() {
     printf "NO-BITE %-10s the %s group did not fail\n" "$1" "$4"; cat "$d/split.log"; fail=1
   fi
 }
-s5_tooth s5-pins 's/{13{dead_k\[k\] | rs_k\[k\]}}/{13{dead_k[k]}}/' '{13{dead_k\[k\]}}' faulted 14 esc_pins.v
-s5_tooth s5-line 's/lu_rst = start | (|(rs_k \& lu_sel));/lu_rst = start;                     /' 'lu_rst = start;' restart 24
+s5_tooth s5-pins 's/{13{dead_k\[k\] | rs_k\[k\] | /{13{dead_k[k] | /' '{13{dead_k\[k\] | (lu_pair' faulted 14 esc_pins.v
+s5_tooth s5-line 's/lu_rst = start | ((|(rs_k \& lu_sel)) \& ~lu_on);/lu_rst = start;/' 'lu_rst = start;' restart 24
 s5_tooth s5-mon  's/mon_rst = start | (|(rs_k \& mon_sel));/mon_rst = start;                      /' 'mon_rst = start;' restart 14
 s5_tooth s5-capt 's/cap_rst = start | (|(rs_k \& cap_sel));/cap_rst = start;                      /' 'cap_rst = start;' restart 14
 
@@ -489,10 +489,8 @@ ff_tooth() {   # name sed-expr pattern
     printf "NO-BITE %-10s the ffrec group did not fail\n" "$1"; cat "$d/split.log"; fail=1
   fi
 }
-ff_tooth ff-stop 's/wire        lu_cfgk = lu_cfgf & ((cs_k & lu_sel) == 4.d0);/wire        lu_cfgk = lu_cfgf;/' \
-  'wire        lu_cfgk = lu_cfgf;'
-ff_tooth ff-low 's/(lu_cfgk & (lu_owner < cctx));/(lu_cfgk \& (lu_owner > cctx));/' \
-  '(lu_cfgk & (lu_owner > cctx))'
+ff_tooth ff-stop 's/{4{lu_cfgf}} & lu_sel & ~cs_k & /{4{lu_cfgf}} \& lu_sel \& /' '{4{lu_cfgf}} & lu_sel & (live'
+ff_tooth ff-low 's/(lu_cfgk & (lu_ffc < cctx));/(lu_cfgk \& (lu_ffc > cctx));/' '(lu_cfgk & (lu_ffc > cctx))'
 
 # m-own-mon: monitor ownership (split_bmc.py at depth 12): with the MON owner check gone, a
 # second context's MON completes, and the monown assertion on the MON commit fails.
@@ -661,7 +659,7 @@ y10_tooth() {
 }
 y10_tooth y-lead "s/ends_k = cs_k | c_late | ({4{lu_cfgf}} & lu_sel);/ends_k = cs_k | c_late;/" 'ends_k = cs_k | c_late;'
 y10_tooth y-mute "s/stt_mute = und\[cctx\[1\]\] & (drv/stt_mute = 1'b0 \& (drv/" "stt_mute = 1'b0"
-y10_tooth y-busy "s/wire act = cm_ok & (cctx\[1\] == gk\[0\]);/wire act = cm_ok \& (cctx == {gk[0], 1'b0});/" "cctx == {gk\[0\], 1'b0}" Y11_
+y10_tooth y-busy "s/wire act = cm_ok & (cctx\[1\] == gk\[0\]) &/wire act = cm_ok \& (cctx == {gk[0], 1'b0}) \&/" "cctx == {gk\[0\], 1'b0}" Y11_
 y10_tooth y-win  "s/sw_b_n\[gk\]          = ctx_swap\[gk\] | (/sw_b_n[gk]          = (/" 'sw_b_n\[gk\]          = (' Y11_
 
 # The understudy's two proofs and the line unit's peer clock (4.0). A bug shows only once a context runs or a
@@ -705,7 +703,7 @@ ind_tooth un-push   esc_core.v "s/{un ? hd_push\[gk\] : mbx_rx_push/{un ? push :
 ind_tooth un-own    esc_pins.v "s/((pin_owner\[2\*p\] == k\[0\]) | und\[k\[1\]\])/(pin_owner[2*p] == k[0])/" "& (pin_owner\[2\*p\] == k\[0\])" esc_under.sby kind2 'esc_under_env\.u'
 ind_tooth un-pads   esc_pins.v "s/(un_val & by_u) | (k_val & ~by_u)/(un_val \& by_u) | (val_n \& shared \& ~by_u)/" "(val_n & shared & ~by_u)" esc_under.sby kind2 'esc_under_env\.u'
 ind_tooth nu-drive  esc_pins.v "s/\.drive(c_drv & is_u)/.drive(c_drv)/" "\.drive(c_drv)" esc_under_ni.sby kind 'esc_ni_env'
-ind_tooth nu-end    esc_pins.v "s/\.release_m(offs(off, is_u))/.release_m(offs(off, 4'hF))/" "offs(off, 4'hF)" esc_under_ni.sby kind 'esc_ni_env'
+ind_tooth nu-end esc_pins.v "s/\.release_m(offs(off, is_u) | ur)/.release_m(offs(off, 4'hF) | ur)/" "offs(off, 4'hF)" esc_under_ni.sby kind 'esc_ni_env'
 ind_tooth tx-pol    esc_line.v "s/c_txs & (c_rxpol ? (nt/c_txs \& (!c_rxpol ? (nt/" "(!c_rxpol ? (nt" esc_line.sby kind 'esc_line'
 ind_tooth tx-both   esc_line.v "s/(c_rxpol ? (nt & ~view\[c_n\]) : (~nt & view\[c_n\]))/(nt ^ view[c_n])/" "(nt ^ view\[c_n\])" esc_line.sby kind 'esc_line'
 ind_tooth tx-pin    esc_line.v "s/(~nt & view\[c_n\]))/(~nt \& view[c_r]))/" "(~nt & view\[c_r\]))" esc_line.sby kind 'esc_line'
@@ -762,22 +760,22 @@ isa_tooth i-ret-pc  "s/          w_pc = cs_lr;/          w_pc = cs_lr + 9'd1;/" 
 isa_tooth i-sub-c   "/d_op\[I_SUB\]: begin/,/end/s/w_c = ~sum\[32\];/w_c = sum[32];/" 'w_c = sum\[32\];' 'isa_(sub_)?c'
 # (CMP's Z from the written data would be no bug: w_rd_data defaults to the adder's sum)
 isa_tooth i-cmp-z   "s/z_src  = 3'd2;/z_src  = 3'd0;/" "z_src  = 3'd0;" 'isa_(cmp_)?z'
-isa_tooth i-movhi   "s/w_rd_data = {f_imm16, opa\[15:0\]};/w_rd_data = {f_imm16, 16'd0};/" "w_rd_data = {f_imm16, 16'd0};" 'isa_(movhi_)?(rd|r[0-3]|z)'
-isa_tooth i-and     "s/w_rd_data = opa & opb;/w_rd_data = opa \& ~opb;/" 'w_rd_data = opa & ~opb;' 'isa_(and_)?(rd|r[0-3]|z)'
-isa_tooth i-imm     "s/alu_b   = is_immb ? {16'd0, f_imm16} : opb;/alu_b   = is_immb ? {{16{f_imm16[15]}}, f_imm16} : opb;/" '{{16{f_imm16\[15\]}}, f_imm16}' 'isa_(addi_|cmpi_)?(rd|r[0-3]|c|z)'
+isa_tooth i-movhi   "s/w_rd_data = {f_imm16, opa\[15:0\]};/w_rd_data = {f_imm16, 16'd0};/" "w_rd_data = {f_imm16, 16'd0};" 'isa_(movhi_)?(rd|r[0-5]|z)'
+isa_tooth i-and     "s/w_rd_data = opa & opb;/w_rd_data = opa \& ~opb;/" 'w_rd_data = opa & ~opb;' 'isa_(and_)?(rd|r[0-5]|z)'
+isa_tooth i-imm     "s/alu_b   = is_immb ? {16'd0, f_imm16} : opb;/alu_b   = is_immb ? {{16{f_imm16[15]}}, f_imm16} : opb;/" '{{16{f_imm16\[15\]}}, f_imm16}' 'isa_(addi_|cmpi_)?(rd|r[0-5]|c|z)'
 isa_tooth i-shl-c   "s/w_c_we  = 1'b1; w_c = shl_t\[32\];/w_c_we  = 1'b1; w_c = is_shr ? shl_t[32] : shl_t[31];/" 'is_shr ? shl_t\[32\] : shl_t\[31\]' 'isa_(shl_)?c'
 isa_tooth i-ldsh    "s/d_op\[I_LDSH\]: begin w_sh_we = 1'b1; w_sh = opb; end/d_op[I_LDSH]: begin w_sh_we = 1'b1; w_sh = opa; end/" 'w_sh = opa; end' 'isa_(ldsh_)?sh'
 isa_tooth i-jnc     "s/d_op\[I_JNC\]: if (!cs_c)/d_op[I_JNC]: if (cs_c)/" 'd_op\[I_JNC\]: if (cs_c)' 'isa_(jnc_)?(pc|out|state)'
 isa_tooth i-ldlc    "s/d_op\[I_LDLC\]: begin w_lc_we = 1'b1; w_lc = f_imm16; end/d_op[I_LDLC]: begin w_lc_we = 1'b1; w_lc = {f_imm16[15:1], 1'b0}; end/" 'w_lc = {f_imm16\[15:1\], 1.b0}' 'isa_(ldlc_)?lc'
 isa_tooth i-irq     "s/\.w_irq_code  (insn\[7:0\])/.w_irq_code  (insn[8:1])/" '\.w_irq_code  (insn\[8:1\])' 'isa_[a-z0-9_]*irq[a-z0-9_]*'
 isa_tooth i-unlisted "s/illegal_of = ~(|onehot(w\[31:24\]))/illegal_of = (~(|onehot(w[31:24])) \& (w[31:24] != 8'h05))/" "w\[31:24\] != 8'h05" 'isa_[a-z0-9_]*(out|state|ff[a-z0-9_]*)'
-isa_tooth i-rsv     "s/RSV_R = 24'h0FFFFF,/RSV_R = 24'h0FFFFE,/" "RSV_R = 24'h0FFFFE," 'isa_[a-z0-9_]*(out|state|ff[a-z0-9_]*)'
+isa_tooth i-rsv "s/RSV_R = 24'h03FFFF,/RSV_R = 24'h03FFFE,/" "RSV_R = 24'h03FFFE," 'isa_[a-z0-9_]*(out|state|ff[a-z0-9_]*)'
 tooth i-ff-tick esc_core.v "s/ff_cm   ? {f_cause, f_sub, cctx, cs_pc, now} :/ff_cm   ? {f_cause, f_sub, cctx, cs_pc, now + 32'd1} :/" 'cs_pc, now + 32.d1}' esc_core.sby isa_ff_tick_bmc 300
 
 # tier 2: time, HALT, WAIT and the retry grid. reached() itself is registered and pinned by
 # the ahead lemma B2, which the isa task assumes, so a bug there would contradict an
 # assumption rather than show; the teeth sit at the commit, after it.
-isa_tooth i-rdtime  "s/d_op\[I_RDTIME\]: begin w_rd_we = 1'b1; w_rd_data = is_u\[cctx\] ? now_m : now; end/d_op[I_RDTIME]: begin w_rd_we = 1'b1; w_rd_data = now + 32'd1; end/" 'w_rd_data = now + 32.d1; end' 'isa_(rdtime_)?(rd|r[0-3])'
+isa_tooth i-rdtime  "s/d_op\[I_RDTIME\]: begin w_rd_we = 1'b1; w_rd_data = is_u\[cctx\] ? now_m : now; end/d_op[I_RDTIME]: begin w_rd_we = 1'b1; w_rd_data = now + 32'd1; end/" 'w_rd_data = now + 32.d1; end' 'isa_(rdtime_)?(rd|r[0-5])'
 isa_tooth i-sett    "s/d_op\[I_SETT\]:   begin w_tmr_we = 1'b1; w_tmr = opb; end/d_op[I_SETT]:   begin w_tmr_we = 1'b1; w_tmr = opa; end/" 'w_tmr = opa; end' 'isa_(sett_)?tmr'
 isa_tooth i-addt    "s/t_add  = d_op\[I_ADDT\] ? {8'd0, f_imm24} :/t_add  = d_op[I_ADDT] ? {{8{f_imm24[23]}}, f_imm24} :/" '{{8{f_imm24\[23\]}}, f_imm24}' 'isa_(addt_)?tmr'
 isa_tooth i-waitt   "s/d_op\[I_WAITT\]:  if (!t_rch) outcome = OC_W;/d_op[I_WAITT]:  if (!t_rch || cs_tmr == now) outcome = OC_W;/" 'if (!t_rch || cs_tmr == now)' 'isa_(waitt_)?(out|pc|state)'
@@ -804,7 +802,7 @@ if [ -z "$SEL" ] || [[ " $SEL " == *" i-halt-q "* ]]; then
     fi
   fi
 fi
-isa_tooth i-halt-lu "s/if (cs_cnta == 3'd0 \&\& !(lu_mine \&\& lu_engaged)) w_halt = 1'b1;/if (cs_cnta == 3'd0) w_halt = 1'b1;/" "if (cs_cnta == 3'd0) w_halt" 'isa_(halt_)?(out|state|pc)'
+isa_tooth i-halt-lu "s/if (cs_cnta == 3'd0 \&\& !(lu_mine \&\& lv_eng)) w_halt = 1'b1;/if (cs_cnta == 3'd0) w_halt = 1'b1;/" "if (cs_cnta == 3'd0) w_halt" 'isa_(halt_)?(out|state|pc)'
 isa_tooth i-halt-pc "s/          w_pc = cs_pc;/          w_pc = pc_inc;/" '          w_pc = pc_inc;' 'isa_(halt_)?pc'
 # the grid: a paired context's next fetch after HALT is PC+1 instead of the HALT, so a waiting
 # paired HALT is retried at c+4, not c+2
@@ -828,43 +826,43 @@ isa_tooth i-minlead "s/if (w_lead16 < o_min_lead) o_min_lead <= w_lead16;/if (w_
 
 # tier 4: input (7.3), mailboxes (7.5), tape and capture (7.6), line unit (7.7), monitor (7.8):
 # each instruction's effect on the context and its hand-off to the unit it uses
-isa_tooth i-getp     "s/w_rd_data = {24'd0, sync}; z_src/w_rd_data = {24'd0, sync[7:1], 1'b0}; z_src/" "sync\[7:1\], 1'b0}" 'isa_(rd|r[0-3]|z)'
+isa_tooth i-getp     "s/w_rd_data = {24'd0, sync}; z_src/w_rd_data = {24'd0, sync[7:1], 1'b0}; z_src/" "sync\[7:1\], 1'b0}" 'isa_(rd|r[0-5]|z)'
 isa_tooth i-waitp    "s/if (p_match)      begin z_src = 3'd4; w_z = 1'b1; end/if (p_match)      begin z_src = 3'd4; w_z = 1'b0; end/" "if (p_match)      begin z_src = 3'd4; w_z = 1'b0;" 'isa_z'
-isa_tooth i-geti     "s/if (cs_hsmp) outcome = OC_W;/if (1'b0) outcome = OC_W;/" "if (1'b0) outcome = OC_W;" 'isa_(out|state|pc|rd|r[0-3]|z|ish)'
-isa_tooth i-pop-wait "s/if (cs_rxe) outcome = OC_W;/if (1'b0) outcome = OC_W;/" "if (1'b0) outcome = OC_W;" 'isa_(out|state|pc|rd|r[0-3]|z|mbx_[a-z0-9_]+)'
+isa_tooth i-geti     "s/if (cs_hsmp) outcome = OC_W;/if (1'b0) outcome = OC_W;/" "if (1'b0) outcome = OC_W;" 'isa_(out|state|pc|rd|r[0-5]|z|ish)'
+isa_tooth i-pop-wait "s/if (cs_rxe) outcome = OC_W;/if (1'b0) outcome = OC_W;/" "if (1'b0) outcome = OC_W;" 'isa_(out|state|pc|rd|r[0-5]|z|mbx_[a-z0-9_]+)'
 isa_tooth i-pop-keep "s/w_rd_data = cs_rxh; w_rx_pop = 1'b1;/w_rd_data = cs_rxh; w_rx_pop = 1'b0;/" "w_rd_data = cs_rxh; w_rx_pop = 1'b0;" 'isa_mbx_[a-z0-9_]+'
 isa_tooth i-push     "s/if (cs_txf) outcome = OC_W;/if (1'b0) outcome = OC_W;/" "if (1'b0) outcome = OC_W;" 'isa_(out|state|pc|mbx_[a-z0-9_]+)'
 isa_tooth i-rxready  "s/w_z = cs_rxe; end/w_z = ~cs_rxe; end/" "w_z = ~cs_rxe;" 'isa_z'
 isa_tooth i-txready  "s/w_z = cs_txf; end/w_z = ~cs_txf; end/" "w_z = ~cs_txf;" 'isa_z'
 isa_tooth i-tape-a   "s/tp_busy ? (opb\[7:0\] + f_imm16\[7:0\])/tp_busy ? (opb[7:0] + f_imm16[7:0] + 8'd1)/" "f_imm16\[7:0\] + 8'd1)" 'isa_tape_[a-z]+'
 isa_tooth i-stt-d    "s/tp_busy ? opa : cap_head;/tp_busy ? opb : cap_head;/" "tp_busy ? opb : cap_head;" 'isa_tape_[a-z]+'
-isa_tooth i-tape-w   "s/d_op\[I_LDT\], d_op\[I_STT\]: if (lu_port) outcome = OC_W;/d_op[I_LDT], d_op[I_STT]: if (1'b0) outcome = OC_W;/" "d_op\[I_STT\]: if (1'b0)" 'isa_(out|state|pc|rd|r[0-3]|tape_[a-z]+)'
+isa_tooth i-tape-w "s/d_op\[I_LDT\], d_op\[I_STT\]: if (lv_port) outcome = OC_W;/d_op[I_LDT], d_op[I_STT]: if (1'b0) outcome = OC_W;/" "d_op\[I_STT\]: if (1'b0)" 'isa_(out|state|pc|rd|r[0-5]|tape_[a-z]+)'
 isa_tooth i-capt     "s/\.capt_v(opb)/.capt_v(opa)/" "\.capt_v(opa)" 'isa_capt_[a-z0-9_]+'
 isa_tooth i-getc     "s/w_rd_data = cap_status; z_src = 3'd1;/w_rd_data = cap_status; z_src = 3'd0;/" "cap_status; z_src = 3'd0;" 'isa_z'
 isa_tooth i-line-ill "s/if (l_op > 4'd3) begin/if (l_op > 4'd4) begin/" "if (l_op > 4'd4) begin" 'isa_(out|state|pc|ff_[a-z]+)'
-isa_tooth i-line-own "s/(l_op == 4'd3) ? ((lu_owned \&\& !lu_mine) || is_u\[cctx\])/(l_op == 4'd3) ? 1'b0/" "(l_op == 4'd3) ? 1'b0" 'isa_(out|state|pc|ff_[a-z]+|lu_owne[rd])'
-isa_tooth i-send-cxl "s/end else if (lu_engaged || lu_cxl) begin/end else if (lu_engaged) begin/" "end else if (lu_engaged) begin" 'isa_(out|state|pc|q_cnt|z)'
+isa_tooth i-line-own "s/(l_op == 4'd3) ? (lu_owned \&\& !lu_mine)/(l_op == 4'd3) ? 1'b0/" "(l_op == 4'd3) ? 1'b0" 'isa_(out|state|pc|ff_[a-z]+|lu_owne[rd])'
+isa_tooth i-send-cxl "s/end else if (lv_eng || lv_cxl) begin/end else if (lv_eng) begin/" "end else if (lv_eng) begin" 'isa_(out|state|pc|q_cnt|z)'
 isa_tooth i-tpast    "s/wire        t_rch   = rch_tmr | t_past; /wire        t_rch   = rch_tmr;          /" "t_rch   = rch_tmr;" 'isa_(out|state|pc|z|tpast)'
 isa_tooth i-tkeep    "s/(w_tmr_we \& cm_ok) ? t_keep : t_rch;/(w_tmr_we \& cm_ok) ? 1'b0 : t_rch;/" "(w_tmr_we & cm_ok) ? 1'b0 : t_rch;" 'isa_tpast'
-isa_tooth i-line-w   "s/end else if (l_op != 4'd0 \&\& lu_engaged) begin/end else if (l_op > 4'd1 \&\& lu_engaged) begin/" "l_op > 4'd1 && lu_engaged" 'isa_(out|state|pc)'
-isa_tooth i-getl-z   "s/z_src = 3'd4; w_z = ~lu_busy;/z_src = 3'd4; w_z = lu_busy;/" "w_z = lu_busy;" 'isa_z'
+isa_tooth i-line-w "s/end else if (l_op != 4'd0 \&\& lv_eng) begin/end else if (l_op > 4'd1 \&\& lv_eng) begin/" "l_op > 4'd1 && lv_eng" 'isa_(out|state|pc)'
+isa_tooth i-getl-z "s/z_src = 3'd4; w_z = ~lv_busy;/z_src = 3'd4; w_z = lv_busy;/" "w_z = lv_busy;" 'isa_z'
 isa_tooth i-getl-t   "s/w_tmr_we = 1'b1; w_tmr = lu_e; end/w_tmr_we = 1'b1; w_tmr = lu_e + 32'd1; end/" "w_tmr = lu_e + 32'd1" 'isa_tmr'
-isa_tooth i-getm-own "s/(f_imm16\[15:1\] == 15'd0 \&\& mon_sel\[cctx\]) ? lu_getm/(f_imm16[15:1] == 15'd0) ? lu_getm/" "(f_imm16\[15:1\] == 15'd0) ? lu_getm" 'isa_(rd|r[0-3]|z)'
-isa_tooth i-getm-lu  "s/\&\& lu_owned \&\& lu_owner == cctx)/\&\& lu_owned)/" "f_imm16 == 16'd4) && lu_owned)" 'isa_(rd|r[0-3]|z)'
+isa_tooth i-getm-own "s/(f_imm16\[15:1\] == 15'd0 \&\& mon_sel\[cctx\]) ? lu_getm/(f_imm16[15:1] == 15'd0) ? lu_getm/" "(f_imm16\[15:1\] == 15'd0) ? lu_getm" 'isa_(rd|r[0-5]|z)'
+isa_tooth i-getm-lu "s/f_imm16 == 16'd4) \&\& lu_mine)/f_imm16 == 16'd4) \&\& lu_owned)/" "f_imm16 == 16'd4) && lu_owned)" 'isa_(rd|r[0-5]|z)'
 isa_tooth i-mon-own  "s/mon_sel <= 4'd1 << cctx;/mon_sel <= 4'd1;/" "mon_sel <= 4'd1;" 'isa_(mon_owner|out|state|pc|ff_[a-z]+)'
 
 # and one for each instruction the teeth above leave without one of its own, so every one
 # of the 53 has a planted bug its proof must catch
-isa_tooth i-mov      "s/d_op\[I_MOV\]:   begin w_rd_we = 1'b1; w_rd_data = opb;/d_op[I_MOV]:   begin w_rd_we = 1'b1; w_rd_data = opa;/" "d_op\[I_MOV\]:   begin w_rd_we = 1'b1; w_rd_data = opa;" 'isa_(rd|r[0-3]|z)'
-isa_tooth i-movi     "s/w_rd_data = {16'd0, f_imm16};/w_rd_data = {f_imm16, 16'd0};/" "w_rd_data = {f_imm16, 16'd0};" 'isa_(rd|r[0-3]|z)'
-isa_tooth i-or       "s/w_rd_data = opa | opb; z_src/w_rd_data = opa ^ opb; z_src/" "d_op\[I_OR\]:  begin w_rd_we = 1'b1; w_rd_data = opa ^ opb;" 'isa_(rd|r[0-3]|z)'
-isa_tooth i-xor      "s/d_op\[I_XOR\]: begin w_rd_we = 1'b1; w_rd_data = opa ^ opb;/d_op[I_XOR]: begin w_rd_we = 1'b1; w_rd_data = opa | opb;/" "d_op\[I_XOR\]: begin w_rd_we = 1'b1; w_rd_data = opa | opb;" 'isa_(rd|r[0-3]|z)'
+isa_tooth i-mov      "s/d_op\[I_MOV\]:   begin w_rd_we = 1'b1; w_rd_data = opb;/d_op[I_MOV]:   begin w_rd_we = 1'b1; w_rd_data = opa;/" "d_op\[I_MOV\]:   begin w_rd_we = 1'b1; w_rd_data = opa;" 'isa_(rd|r[0-5]|z)'
+isa_tooth i-movi     "s/w_rd_data = {16'd0, f_imm16};/w_rd_data = {f_imm16, 16'd0};/" "w_rd_data = {f_imm16, 16'd0};" 'isa_(rd|r[0-5]|z)'
+isa_tooth i-or       "s/w_rd_data = opa | opb; z_src/w_rd_data = opa ^ opb; z_src/" "d_op\[I_OR\]:  begin w_rd_we = 1'b1; w_rd_data = opa ^ opb;" 'isa_(rd|r[0-5]|z)'
+isa_tooth i-xor      "s/d_op\[I_XOR\]: begin w_rd_we = 1'b1; w_rd_data = opa ^ opb;/d_op[I_XOR]: begin w_rd_we = 1'b1; w_rd_data = opa | opb;/" "d_op\[I_XOR\]: begin w_rd_we = 1'b1; w_rd_data = opa | opb;" 'isa_(rd|r[0-5]|z)'
 isa_tooth i-tsti     "s/d_op\[I_TSTI\]: z_src = 3'd3;/d_op[I_TSTI]: z_src = 3'd2;/" "d_op\[I_TSTI\]: z_src = 3'd2;" 'isa_z'
-isa_tooth i-stsh     "s/d_op\[I_STSH\]: begin w_rd_we = 1'b1; w_rd_data = cs_sh; end/d_op[I_STSH]: begin w_rd_we = 1'b1; w_rd_data = ~cs_sh; end/" "w_rd_data = ~cs_sh; end" 'isa_(rd|r[0-3])'
+isa_tooth i-stsh     "s/d_op\[I_STSH\]: begin w_rd_we = 1'b1; w_rd_data = cs_sh; end/d_op[I_STSH]: begin w_rd_we = 1'b1; w_rd_data = ~cs_sh; end/" "w_rd_data = ~cs_sh; end" 'isa_(rd|r[0-5])'
 isa_tooth i-nop      "s/d_op\[I_NOP\]: ;/d_op[I_NOP]: begin z_src = 3'd4; w_z = 1'b1; end/" "d_op\[I_NOP\]: begin z_src = 3'd4; w_z = 1'b1; end" 'isa_z'
 # what a commit hands the line unit and the monitor: with the first two planted, every task passed
 # until the isa_hand_* assertions (23 December 2026)
-isa_tooth i-hand-luv "s/wire \[29:0\] lu_opv = opb\[29:0\];/wire [29:0] lu_opv = {opb[29:1], ~opb[0]};/" "lu_opv = {opb\[29:1\], ~opb\[0\]};" 'isa_hand_luv' isa_hand
+isa_tooth i-hand-luv "s/assign opv     = ev_sel ? ev_v : opv_c;/assign opv     = ev_sel ? ev_v : {opv_c[29:1], ~opv_c[0]};/" "{opv_c\[29:1\], ~opv_c\[0\]}" 'isa_hand_luv' isa_hand esc_line.v
 isa_tooth i-hand-mon "s/mon_opa = opa, mon_opb = opb;/mon_opa = opb, mon_opb = opa;/" "mon_opa = opb, mon_opb = opa;" 'isa_hand_monv' isa_hand
 isa_tooth i-hand-lu  "s/lu_cm \& (l_op == 4'd2), lu_cm \& (l_op == 4'd1),/lu_cm \& (l_op == 4'd1), lu_cm \& (l_op == 4'd2),/" "lu_cm & (l_op == 4'd1), lu_cm & (l_op == 4'd2)," 'isa_hand_lu' isa_hand
 isa_tooth i-jmp      "s/d_op\[I_JMP\]: begin seq = 1'b0; w_pc = f_tgt; end/d_op[I_JMP]: begin seq = 1'b0; w_pc = f_tgt + 9'd1; end/" "w_pc = f_tgt + 9'd1; end" 'isa_(pc|out|state)'
@@ -915,6 +913,27 @@ dg_tooth dg-start0 "s/\.en(start | (run \& ~stop \& dg_mv))/.en(run \& ~stop \& 
 dg_tooth dg-act    "s/if (dg_act) dg <= dg_n;/if (1'b1) dg <= dg_n;/" "if (1'b1) dg <= dg_n;" 'dg_(eq|rd16)'
 dg_tooth dg-rd16   "s/5'd16: dbg_rdata = dg;/5'd16: dbg_rdata = dg_n;/" "dbg_rdata = dg_n;" 'dg_rd16'
 dg_tooth dg-rst    "/^    if (!rst_n) begin$/{n;s/dg <= 32'hFFFF_FFFF;/dg <= 32'd0;/}" "dg <= 32'd0;" 'dg_(eq|rd16|pre)'
+
+# ---- 9.1, the line unit of a pair with an understudy. lp-*: the understudy sees the unit in its own cycle instead of its
+# lead's; a lead's request with the operand of whoever commits next, or taken when nobody of the pair goes on, or thrown
+# away; the booked cycle kept over a stop; a refused CONFIG that marks a context the host had stopped, or names it; the pair's
+# pins let go with its first context; a context's own slots lent to one of the two alone. lpn-*: the difference flag blind to
+# an operand (then the lead may ask the unit for what the understudy does not). r6-*: a register that does not exist, or the
+# third bit of a register's number, dropped.
+isa_tooth lp-busy  "s/lv_busy   = lu_cu ? lub_u : lu_busy;/lv_busy   = lu_busy;/" "lv_busy   = lu_busy;" 'isa_(out|state|pc|z|rd|r[0-5]|tmr|tpast)'
+isa_tooth lp-eng   "s/lv_eng    = lu_cu ? lue_u : lu_engaged;/lv_eng    = lu_engaged;/" "lv_eng    = lu_engaged;" 'isa_(out|state|pc|q_cnt|z)'
+isa_tooth lp-opv   "s/assign opv     = ev_sel ? ev_v : opv_c;/assign opv     = opv_c;/" "assign opv     = opv_c;" 'isa_hand_luv' isa_hand esc_line.v
+isa_tooth lp-surv  "s/assign ev_use  = ev_sel \& surv\[ev_p\] \& ~halt;/assign ev_use  = ev_sel;/" "assign ev_use  = ev_sel;" 'isa_hand_lu' isa_hand esc_line.v
+isa_tooth lp-lost  "s/wire   ev_sel  = ev_op \& ~drv_n\[ev_p\];/wire   ev_sel  = 1'b0;/" "ev_sel  = 1'b0;" 'isa_hand_luv?' isa_hand esc_line.v
+ff_tooth  lp-ff    's/lu_owner\[0\] | (lu_pair & ~lu_cfgd\[lu_owner\])/lu_owner[0]/' 'lu_ffc  = {lu_owner[1], lu_owner[0]};'
+tooth lp-pins esc_pins.v 's/ | (lu_pair \& ~lu_on \& lu_sel\[k\])}}/}}/' '{13{dead_k\[k\] | rs_k\[k\]}}' esc_pins.sby bmc 3600
+tooth lp-keep esc_pins.v "s/\& ~(lu_pair \& lu_on \& lu_sel\[k\] ? to_phys(lu_bank, lu_claimed) : 13'd0);/;/" '^ *;$' esc_pins.sby bmc 3600
+tooth lp-both esc_pins.v "s/wire \[12:0\] un_val = (uc_val \& ~ul) | (lv \& ul)/wire [12:0] un_val = uc_val/" 'un_val = uc_val' esc_pins.sby bmc 3600
+tooth lp-lent esc_core.v 's/ \& {lent\[3\] ~^ lent\[2\], lent\[1\] ~^ lent\[0\]};/;/' '&ctx_enable\[1:0\]};' esc_core.sby ahead 3600
+ind_tooth lpn-ask esc_line.v "s/ | ((|ku) \& (ev_v != opv_c))$//" "((ev_ops \& {5{e}}) != ku)$" esc_under_ni.sby lu 'esc_ni_env'
+isa_tooth r6-six   "s/ | noreg_of(onehot(w\[31:24\]), {w\[23\], w\[21\], w\[19\], w\[18\], w\[15\], w\[13\]});/;/" "rsv_of(onehot(w\[31:24\]))));$" 'isa_[a-z0-9_]*(out|state|ff[a-z0-9_]*)'
+isa_tooth r6-rd    "s/  wire \[2:0\]  f_rd    = {insn\[19\], insn\[23:22\]};/  wire [2:0]  f_rd    = {1'b0, insn[23:22]};/" "f_rd    = {1'b0," 'isa_(rd|r[0-5])'
+tooth r6-rs esc_core.v "s/{p2_insn\[18\], p2_insn\[21:20\]}/{1'b0, p2_insn[21:20]}/" "{1'b0, p2_insn\[21:20\]}" esc_core.sby ahead 3600
 
 [ $fail = 0 ] && echo "every tooth bites" || echo "a tooth did not bite: the proof it stands for cannot be trusted"
 exit $fail

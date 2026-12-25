@@ -11,7 +11,10 @@
  * What is assumed, and where it comes from:
  *  - the two contexts have the same entry point, bank, pairing and span, and the same program words, in
  *    one page or in two (escasm.understudy);
- *  - the program uses no LINE, SEND, GETL, MON, GETM, CAPT or GETC (eschost.live.with_understudy);
+ *  - the program uses no MON, CAPT or GETC (eschost.live.with_understudy);
+ *  - if it uses the line unit (`ours`), no other context does. The unit then works on u's tick: its registers are not
+ *    compared, but what u sees of it is what k saw a cycle ago (esc_core.v, lemma-group book), u asks it what k asked
+ *    a cycle ago (un_ask), and a pin it claims changes in both copies at once (un_pins);
  *  - a tape word k loads is the one u loads a cycle later: the port is k's in the first cycle and u's in
  *    the second, so nothing writes between the two reads;
  *  - the host strobes a mailbox only when its port shows room or a word, holds a pushed word for one more
@@ -43,9 +46,16 @@ module esc_under_env (
   (* anyconst *) reg [25:0]  pin_owner;
   (* anyconst *) reg [7:0]   pin_od, ctx_page;
   (* anyconst *) reg [1:0]   ctx_under;
+  (* anyconst *) reg         ours;                 // the pair's program may use the line unit
   wire [1:0] k = {p, 1'b0}, u = {p, 1'b1};
+  // pair q has an understudy (esc_core.v und), and the context in whose commit cycles the unit of owner o works
+  wire [3:0] pr_on  = ctx_pair & ~{ctx_enable[1:0], ctx_enable[3:2]};
+  wire [1:0] pr_und = ctx_under & {&ctx_enable[3:2], &ctx_enable[1:0]} & {pr_on[3] ~^ pr_on[2], pr_on[1] ~^ pr_on[0]};
+  function [1:0] unit_of(input [1:0] o);
+    unit_of = {o[1], o[0] | pr_und[o[1]]};
+  endfunction
   always @(*) begin
-    assume (ctx_under[p] && ctx_enable[k] && ctx_enable[u]);
+    assume (pr_und[p]);
     assume (ctx_bank[k] == ctx_bank[u] && ctx_pair[k] == ctx_pair[u] && ctx_span[k] == ctx_span[u]);
     assume (entry_pcs[8*k +: 8] == entry_pcs[8*u +: 8]);
     // pairing and span need the other pair's contexts off: the same for k and u
@@ -61,7 +71,7 @@ module esc_under_env (
   wire [347:0]  fc;
   wire [32:0]   lu;
   wire [144:0]  pk;
-  wire [78:0]   fu;
+  wire [92:0]   fu;
   esc_core u_core (
       .clk(clk), .rst_n(rst_n), .start(start), .stop(stop), .ctx_stop(ctx_stop), .ctx_start(ctx_start), .ctx_swap(ctx_swap), .swap_v(swap_v),
       .ctx_enable(ctx_enable), .entry_pcs(entry_pcs), .pin_owned(pin_owned), .pin_owner(pin_owner),
@@ -124,7 +134,11 @@ module esc_under_env (
   wire [1:0]  hd_push, hd_pop, hd_clr, drv, differ;
   wire [12:0] s3, k_val, k_oe, u_val, u_oe;
   wire [3:0]  live;
-  assign {hd_push, hd_pop, hd_clr, s3, k_val, k_oe, u_val, u_oe, drv, live, differ} = fu;
+  wire        cfgk;                                // a CONFIG that the unit refuses ends the pair at this edge
+  wire [7:0]  claimed;
+  wire [1:0]  lu_unlike, drv_s;
+  wire        evop;
+  assign {evop, cfgk, claimed, lu_unlike, drv_s, hd_push, hd_pop, hd_clr, s3, k_val, k_oe, u_val, u_oe, drv, live, differ} = fu;
   reg [3:0] d_mon_sel;
   reg [1:0] d_lu_owner;
   reg  d_lu_owned;
@@ -216,20 +230,27 @@ module esc_under_env (
 
   // `st`: cycle 0 of a run. `on`: in step since a run start, at least one cycle ago
   reg  on = 1'b0, st = 1'b0, d_imem_wr = 1'b0;
+  // the pins the pair's unit claims, or claimed a cycle ago (a CONFIG writes the pins it claims as it completes)
+  wire [12:0] n_claim = (lu_owned && lu_owner == k) ? (ctx_bank[k] ? {claimed[4:0], 8'd0} : {5'd0, claimed}) : 13'd0;
+  reg  [12:0] d_claim;
+  wire [12:0] l_pins  = n_claim | d_claim;
   wire quiet = !stop && !ctx_stop[k] && !ctx_stop[u] && !ctx_start[k] && !ctx_start[u];
   always @(posedge clk) begin
     st        <= rst_n && start;
-    on        <= rst_n && !start && quiet && (on || st);
+    // (... and until the unit refuses a CONFIG, which ends both at one edge)
+    on        <= rst_n && !start && quiet && (on || st) && !(cfgk && lu_owner[1] == p);
+    d_claim   <= n_claim;
     d_imem_wr <= rst_n && imem_wr;
   end
 
   // ---- the assumptions of the header
   function ok_insn(input [31:0] w);
-    ok_insn = w[31:24] != 8'h36 && w[31:24] != 8'h37 && w[31:24] != 8'h2D && w[31:24] != 8'h3C
-           && w[31:24] != 8'h3D && w[31:24] != 8'h3E && w[31:24] != 8'h3F;
+    ok_insn = w[31:24] != 8'h36 && w[31:24] != 8'h37 && w[31:24] != 8'h3E
+           && (ours || (w[31:24] != 8'h2D && w[31:24] != 8'h3C && w[31:24] != 8'h3D));
   endfunction
   always @(*) begin
     if (rd_k || rd_u) assume (ok_insn(imem_rdata));
+    if (ours && run && p3v && cq[1] != p) assume (!d_op[49]);               // (I_LINE)
     if (rd_u && d_rd_k && p1_spc == d_p1_spc) assume (imem_rdata == d_irdata);
     if (ld_v && ld_ctx == u && d_ld_v && d_ld_ctx == k) assume (tape_rdata == d_trdata);
     assume (!(push[k] && rx_full[k]) && !(pop[k] && tx_empty[k]));
@@ -293,9 +314,16 @@ module esc_under_env (
                       && lu[3:1] == 3'd0);
     end
   end
+  always @(*) if (rst_n && !init && (on || st)) begin
+    // both ask the same of the unit, at every edge that does not end them
+    if (quiet && !start && !(cfgk && lu_owner[1] == p)) un_ask: assert (!lu_unlike[p]);
+    ui_live: assert ((ctx_u[571 + GR +: 2] != 2'd1 || live[u]) && (ctx_k[571 + GR +: 2] != 2'd1 || live[k]));
+    un_flag: assert (!differ[p]);                                         // and the flag stays clear
+  end
   always @(*) if (rst_n && !init && on) begin
     un_ctx:  assert ((ctx_u & ctx_m) == (d_ctx_k & ctx_m));                       // every flip-flop of u
-    un_pins: assert ((({u_oe, u_val} ^ {d_k_oe, d_k_val}) & {pp, pp}) == 26'd0);
+    un_pins: assert ((({u_oe, u_val} ^ {d_k_oe, d_k_val}) & {pp & ~l_pins, pp & ~l_pins}) == 26'd0);
+    un_lpin: assert ((({u_oe, u_val} ^ {k_oe, k_val}) & {pp & l_pins, pp & l_pins}) == 26'd0);       // the unit's: both at once
     un_out:  assert (((pins ^ {u_oe, u_val}) & {pp, pp}) == 26'd0);               // the pins, whoever drives
     // ---- what carries it
     ui_run:  assert (run && d_run && now == d_now + 32'd1 && sq == now[1:0] + 2'd1 && d_sq == d_now[1:0] + 2'd1
@@ -321,11 +349,12 @@ module esc_under_env (
     ui_rs:   assert (!rs_pend[k] && !rs_pend[u]);
     ui_tp:   assert (tm_past[u] == d_tm_past[k]);
     ui_hd:   assert (hd_push[p] == d_push[k] && hd_pop[p] == d_pop[k] && hd_clr[p] == d_clr[k]);
-    // the shared units are not the pair's, and the line unit's tape cycles are its owner's
-    ui_lu:   assert (!(lu_owned && lu_owner[1] == p) && !mon_sel[k] && !mon_sel[u]);
+    // the monitor is not the pair's, the line unit is the pair's or another's, and its tape cycles are its owner's
+    ui_mon:  assert (!mon_sel[k] && !mon_sel[u]);
+    ui_lu:   assert (!lu_owned || (ours ? lu_owner == k : lu_owner[1] != p));
     if (lu_owned) ui_lub: assert (lu[0] == ctx_bank[lu_owner] || (lu[3:1] == 3'd1 && lu[19:4] == 16'd0));
-    if (lu[20]) ui_port: assert (lu_owned && cq == lu_owner);
-    if (lu[3:1] == 3'd1 || lu[3:1] == 3'd6) ui_el: assert (lu_owned && own(now[1:0] - lu[22:21], pair_on) == lu_owner);
+    if (lu[20]) ui_port: assert (lu_owned && cq == unit_of(lu_owner));
+    if (lu[3:1] == 3'd1 || lu[3:1] == 3'd6) ui_el: assert (lu_owned && own(now[1:0] - lu[22:21], pair_on) == unit_of(lu_owner));
     if (lu_owned) ui_en: assert (ctx_enable[lu_owner]);
   end
   // whoever drives, in step or not: once the understudy drives, the pins are its own copy
@@ -335,6 +364,7 @@ module esc_under_env (
   always @(*) if (rst_n && !init && on) begin
     cv_edge:  cover ((u_oe & pp) != 13'd0);
     cv_fault: cover (ctx_u[571 + GR +: 2] == 2'd3);
+    cv_unit:  cover (lu_owned && lu_owner == k && lu[3:1] == 3'd1);              // the pair's CONFIG at work
   end
   always @(*) if (rst_n && !init && run && drv[p] && !live[k] && live[u]) cv_drv: cover ((u_oe & pp) != 13'd0);
 endmodule

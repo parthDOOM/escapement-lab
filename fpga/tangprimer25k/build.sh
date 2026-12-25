@@ -83,15 +83,15 @@ case $target in
     # nextpnr times the sampler's half-cycle path into the core (negedge -> posedge).
     NEG='t:$_DFF_N* t:$_DFFE_N*'
     yosys -q -l "$W/synth.log" \
-      -p "read_verilog -DESC_NO_CG $SRC; synth_gowin -family gw5a -top escapement_board -run :map_ffs;
+      -p "read_verilog -DESC_NO_CG $SRC; synth_gowin ${SYN_OPT:-} -family gw5a -top escapement_board -run :map_ffs;
           dfflegalize -cell \$_DFF_?P?_ r -cell \$_DFFE_?P?P_ r $NEG; techmap -map +/gowin/cells_map.v $NEG;
-          synth_gowin -family gw5a -top escapement_board -run map_ffs: -json $W/synth.json"
+          synth_gowin ${SYN_OPT:-} -family gw5a -top escapement_board -run map_ffs: -json $W/synth.json"
     # --timing-allow-fail only because nextpnr flags hold at every block RAM address pin, even
     # for a lone register feeding a RAM on a fully global clock (nextpnr-0.11.1-47 on GW5A-25A:
     # 40 flags with the clock on L3 and on E2). The checks below replace it: clock routed by the
     # global router, measured skew, setup at 25 MHz, and no other hold flag.
     CLKSKEW_OUT="$W/clkskew.txt" nextpnr-himbaechel -q -l "$W/pnr.log" --json "$W/synth.json" --write "$W/pnr.json" \
-      $DEV --vopt cst="$W/chip.cst" --freq 25 --timing-allow-fail --post-route "$H/clkskew.py"
+      $DEV ${PNR_OPT:-} --vopt cst="$W/chip.cst" --freq 25 --timing-allow-fail --post-route "$H/clkskew.py"
     P="$W/pnr.log"; bad=0
     grep -q "'chip.clk' net was routed" "$P" || { echo "CHECK FAIL: chip.clk not routed by the global router"; bad=1; }
     if grep -q "Failed to route net 'chip.clk'" "$P"; then echo "CHECK FAIL: chip.clk fell back to general routing"; bad=1; fi

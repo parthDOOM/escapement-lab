@@ -813,7 +813,8 @@ class Machine:
         self._acc_next = paired and lu.access_scheduled(t)
         cfg_fault = (lu.config_fault(t - paired, lambda j: self._owns(lu_owner, j))
                      if lu_owner is not None else None)
-        cfg_dead = [] if cfg_fault is None else [lu_owner, lu_owner + 1] if paired else [lu_owner]
+        cfg_dead = ([] if cfg_fault is None else [k for k in (lu_owner, lu_owner + 1) if self.live[k]] if paired
+                    else [lu_owner])                   # (of a pair, those that have not ended)
         self._ev_op = next((p for p in range(2) if self._k_ev[p] is not None and self._k_ev[p][0] is not None), None)
         claims = [v.claimed if (v := self._luv(k)).owner == self._lead(k) else 0 for k in range(N_CTX)]
 

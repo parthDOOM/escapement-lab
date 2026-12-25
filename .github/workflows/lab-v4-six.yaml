@@ -191,6 +191,16 @@ jobs:
   fpga:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {v: a1, seed: 1, syn: ''}
+          - {v: a2, seed: 2, syn: ''}
+          - {v: a3, seed: 3, syn: ''}
+          - {v: n1, seed: 1, syn: '-nowidelut'}
+          - {v: n2, seed: 2, syn: '-nowidelut'}
+          - {v: n3, seed: 3, syn: '-nowidelut'}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -199,13 +209,36 @@ jobs:
       - uses: ./.github/actions/oss-cad-suite
       - name: Bitstreams and bundles
         run: |
-          export WORK=$PWD/fw ESC_REPO="escapement-lab ${GITHUB_SHA}, lab/v4-six"
+          export PNR_OPT="--seed ${{ matrix.seed }}" SYN_OPT="${{ matrix.syn }}" WORK=$PWD/fw ESC_REPO="escapement-lab ${GITHUB_SHA}, lab/v4-six"
           bash fpga/tangprimer25k/build.sh chip
           bash fpga/tangprimer25k/build.sh pinid
           PYTHON=$(which -a python3 | grep -v oss-cad | head -1) bash fpga/tangprimer25k/build.sh bundles
           mkdir -p fbench; cp fpga/tangprimer25k/build/chip/* fw/chip/synth.json fw/chip/chip.fs fw/chip/chip.cst fbench/
       - uses: actions/upload-artifact@v7
-        with: {name: 'fpga-${{ github.run_attempt }}', path: "fpga/tangprimer25k/build\nfbench"}
+        with: {name: 'fpga-${{ matrix.v }}-${{ github.run_attempt }}', path: "fpga/tangprimer25k/build\nfbench"}
       - name: FPGA netlist = RTL
         run: mkdir -p feq && python3 formal/fpga_equiv.py $PWD $PWD/fbench $PWD/feq && echo "FPGA netlist = RTL"
+
+  teeth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v6
+      - id: src                  # before the run: it writes files beside the sources
+        run: echo "hash=${{ hashFiles('src/**', 'formal/**') }}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/oss-cad-suite
+      - uses: actions/cache/restore@v4
+        with: {path: done, key: "done-teeth-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: "done-teeth-${{ matrix.k }}-${{ steps.src.outputs.hash }}-"}
+      - name: Units
+        run: python3 lab/units.py teeth ${{ matrix.k }} 6 3 --minutes 330
+      - uses: actions/cache/save@v4
+        if: always()
+        with: {path: done, key: "done-teeth-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}"}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: "teeth-${{ matrix.k }}-${{ github.run_attempt }}", path: "done\nlogs"}
 

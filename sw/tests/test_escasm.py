@@ -66,7 +66,7 @@ def test_unused_memory_is_illegal_zero():
 
 
 @pytest.mark.parametrize("src", [
-    "MOVI r4, 1", "EMIT 0x100, 0, 0", "SHR r0, 32", "FOO r1", "JMP nowhere",
+    "MOVI r6, 1", "EMIT 0x100, 0, 0", "SHR r0, 32", "FOO r1", "JMP nowhere",
     "MOV r1", ".own 8, 0",
 ])
 def test_errors(src):

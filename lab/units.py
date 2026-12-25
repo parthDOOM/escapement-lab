@@ -13,7 +13,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("kind"); ap.add_argument("k", type=int); ap.add_argument("n", type=int); ap.add_argument("workers", type=int)
 ap.add_argument("--done", type=Path, default=ROOT / "done"); ap.add_argument("--minutes", type=float, default=330); ap.add_argument("--list", action="store_true")
 a = ap.parse_args()
-PROOF, TEST = ("src", "formal"), ("src", "formal", "test", "sw", "isa", "firmware", "contracts", "packages", "protocols", "macro")
+PROOF, TEST = ("src", "formal", "macro"), ("src", "formal", "test", "sw", "isa", "firmware", "contracts", "packages", "protocols", "macro")
 SPLIT = {"core": "split_core.py", "bmc": "split_bmc.py"}
 
 
@@ -30,12 +30,12 @@ def units():
         return [(t, weight(t), PROOF, "formal", [sys.executable, "-u", SPLIT[a.kind], "--jobs", "1", "--timeout", "14400", t]) for t in names]
     if a.kind == "proof":                   # the Makefile's formal-props and formal-v2
         s = (ROOT / "Makefile").read_text(); s = "".join(re.findall(r"(?ms)^formal-(?:props|v2):.*?(?=^\n)", s))
-        slow = {"isa_regs": 900, "isa_head": 900, "isa_tail": 900, "dg_bmc": 900, "tape_bmc": 300, "bmc": 1500, "base": 1500, "kind2": 900}
+        slow = {"isa_regs": 900, "isa_head": 900, "isa_tail": 900, "dg_bmc": 900, "tape_bmc": 300, "bmc": 1500, "base": 1500, "kind2": 900, "lubase": 1500, "lu": 300}
         return [(f"{f}-{t or 'all'}", slow.get(t, 60), PROOF, "formal", ["sby", "-f", f + ".sby", *([t] if t else [])])
-                for f, t in dict.fromkeys(re.findall(r"(esc_\w+)\.sby(?::(\w+))?", s))
-                if not f.startswith(("esc_under", "esc_ni"))]      # (the proofs of two contexts: a run of their own)
+                for f, t in dict.fromkeys(re.findall(r"(esc_\w+)\.sby(?::(\w+))?", s))]
     if a.kind == "sw":
-        return [(f.stem, f.stat().st_size // 1000 + 1, (*TEST, "scripts", "fpga"), "sw", [sys.executable, "-m", "pytest", "-q", f"tests/{f.name}"]) for f in sorted((ROOT / "sw/tests").glob("test_*.py"))]
+        return [(f.stem, f.stat().st_size // 1000 + 1, (*TEST, "scripts", "fpga"), "sw", [sys.executable, "-m", "pytest", "-q", f"tests/{f.name}"]) for f in sorted((ROOT / "sw/tests").glob("test_*.py"))
+                if f.stem != "test_firmware_faults"]                   # (it needs the held-out programs, which are not here)
     if a.kind == "teeth":
         s = (ROOT / "formal/teeth.sh").read_text()
         names = re.findall(r"(?m)^(?:tooth|y10_tooth|ind_tooth|isa_tooth|dg_tooth|ff_tooth|s5_tooth) +([a-z0-9-]+)", s) + re.findall(r'\*" ([a-z0-9-]+) "\*', s)
