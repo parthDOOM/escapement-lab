@@ -450,8 +450,8 @@ fi
 # Measured 2026-11-29: fails at step 19 in 270 s.
 if [ -z "$SEL" ] || [[ " $SEL " == *" r2-send "* ]]; then
   d="$W/r2-send"; mkdir -p "$d"; cp -r "$REPO/src" "$REPO/formal" "$d/"
-  sed -i 's/end else if (lu_claimed == 8.d0 || !lu_mine) begin   \/\/ unconfigured or no tx_pins/end else if (lu_claimed == 8'"'"'d0) begin   \/\/ unconfigured or no tx_pins/' "$d/src/esc_core.v"
-  n=$(grep -c "else if (lu_claimed == 8'd0) begin   // unconfigured" "$d/src/esc_core.v")
+  sed -i 's/end else if (lv_claim == 8.d0 || !lu_mine) begin   \/\/ unconfigured or no tx_pins/end else if (lv_claim == 8'"'"'d0) begin   \/\/ unconfigured or no tx_pins/' "$d/src/esc_core.v"
+  n=$(grep -c "else if (lv_claim == 8'd0) begin   // unconfigured" "$d/src/esc_core.v")
   l=$(grep -n '// R2$' "$d/src/esc_core.v" | cut -d: -f1)
   if [ "$n" != 1 ] || [ -z "$l" ]; then
     echo "NO-BITE r2-send    the edit applied $n times (expected once), assertion line '$l'"; fail=1
@@ -631,8 +631,7 @@ if [ -z "$SEL" ] || [[ " $SEL " == *" ni-units "* ]]; then
 fi
 
 # y-lead, y-mute: which STT of a pair with an understudy is written (Y10, sec. 9.1). y-lead: the driver's
-# own CONFIG fault does not count as its end, so the understudy's store at that edge is lost (the bug the
-# design had, and the simulator with it, until 24 December 2026); y-mute: both contexts write. The first
+# late head does not count as its end, so the understudy's store at that edge is lost; y-mute: both contexts write. The first
 # such edge is past tape_bmc's depth, so they are scored as the ISA teeth are, on the induction.
 # y-busy, y-win: a swap that does not see the pair's instructions, or takes a window already begun (Y11).
 # y10_tooth NAME SED PLANTED_REGEX [WANT, default Y10_once]
@@ -657,7 +656,7 @@ y10_tooth() {
     tail -5 "$d/sby.log"; fail=1
   fi
 }
-y10_tooth y-lead "s/ends_k = cs_k | c_late | ({4{lu_cfgf}} & lu_sel);/ends_k = cs_k | c_late;/" 'ends_k = cs_k | c_late;'
+y10_tooth y-lead "s/ends_k = cs_k | c_late;/ends_k = cs_k;/" 'ends_k = cs_k;'
 y10_tooth y-mute "s/stt_mute = und\[cctx\[1\]\] & (drv/stt_mute = 1'b0 \& (drv/" "stt_mute = 1'b0"
 y10_tooth y-busy "s/wire act = cm_ok & (cctx\[1\] == gk\[0\]) &/wire act = cm_ok \& (cctx == {gk[0], 1'b0}) \&/" "cctx == {gk\[0\], 1'b0}" Y11_
 y10_tooth y-win  "s/sw_b_n\[gk\]          = ctx_swap\[gk\] | (/sw_b_n[gk]          = (/" 'sw_b_n\[gk\]          = (' Y11_
@@ -786,8 +785,8 @@ isa_tooth i-waitt   "s/d_op\[I_WAITT\]:  if (!t_rch) outcome = OC_W;/d_op[I_WAIT
 # must bite that invariant's own proof; the isa pass then covers everything else.
 if [ -z "$SEL" ] || [[ " $SEL " == *" i-halt-q "* ]]; then
   d="$W/i-halt-q"; mkdir -p "$d"; cp -r "$REPO/src" "$REPO/formal" "$d/"
-  sed -i "s/if (cs_cnta == 3'd0 \&\& !(lu_mine \&\& lu_engaged)) w_halt = 1'b1;/if (!(lu_mine \&\& lu_engaged)) w_halt = 1'b1;/" "$d/src/esc_core.v"
-  n=$(grep -c 'if (!(lu_mine && lu_engaged)) w_halt' "$d/src/esc_core.v")
+  sed -i "s/if (cs_cnta == 3'd0 \&\& !(lu_mine \&\& lv_eng)) w_halt = 1'b1;/if (!(lu_mine \&\& lv_eng)) w_halt = 1'b1;/" "$d/src/esc_core.v"
+  n=$(grep -c 'if (!(lu_mine && lv_eng)) w_halt' "$d/src/esc_core.v")
   l=$(grep -n 'if (o_state != ST_RUN) assert (o_cnt == 3.d0);' "$d/src/esc_ctx.v" | cut -d: -f1)
   if [ "$n" != 1 ] || [ -z "$l" ]; then
     echo "NO-BITE i-halt-q   the edit applied $n times (expected once), H3 line '$l'"; fail=1
@@ -931,7 +930,7 @@ tooth lp-keep esc_pins.v "s/\& ~(lu_pair \& lu_on \& lu_sel\[k\] ? to_phys(lu_ba
 tooth lp-both esc_pins.v "s/wire \[12:0\] un_val = (uc_val \& ~ul) | (lv \& ul)/wire [12:0] un_val = uc_val/" 'un_val = uc_val' esc_pins.sby bmc 3600
 tooth lp-lent esc_core.v 's/ \& {lent\[3\] ~^ lent\[2\], lent\[1\] ~^ lent\[0\]};/;/' '&ctx_enable\[1:0\]};' esc_core.sby ahead 3600
 ind_tooth lpn-ask esc_line.v "s/ | ((|ku) \& (ev_v != opv_c))$//" "((ev_ops \& {5{e}}) != ku)$" esc_under_ni.sby lu 'esc_ni_env'
-isa_tooth r6-six   "s/ | noreg_of(onehot(w\[31:24\]), {w\[23\], w\[21\], w\[19\], w\[18\], w\[15\], w\[13\]});/;/" "rsv_of(onehot(w\[31:24\]))));$" 'isa_[a-z0-9_]*(out|state|ff[a-z0-9_]*)'
+isa_tooth r6-six   "s/ | noreg_of(onehot(w\[31:24\]), {w\[23\], w\[21\], w\[19\], w\[18\], w\[15\], w\[13\]});/;/" "rsv_of(onehot(w\[31:24\]))));$" 'isa_[a-z0-9_]*(out|state|tape_none|ff[a-z0-9_]*)'
 isa_tooth r6-rd    "s/  wire \[2:0\]  f_rd    = {insn\[19\], insn\[23:22\]};/  wire [2:0]  f_rd    = {1'b0, insn[23:22]};/" "f_rd    = {1'b0," 'isa_(rd|r[0-5])'
 tooth r6-rs esc_core.v "s/{p2_insn\[18\], p2_insn\[21:20\]}/{1'b0, p2_insn[21:20]}/" "{1'b0, p2_insn\[21:20\]}" esc_core.sby ahead 3600
 

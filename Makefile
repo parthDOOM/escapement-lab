@@ -67,6 +67,7 @@ rerun:
 # Uses every core when pytest-xdist is installed.
 sw-test:
 	cd sw && $(PYTHON) -m pytest -q $$($(PYTHON) -c "import xdist" 2>/dev/null && echo "-n auto") $(PYTEST_ARGS) tests
+	cd sw && USB_PAIR=1 $(PYTHON) -m pytest -q tests/test_usb_hid.py
 
 # The full contract run; the CI smoke tests are sw/tests/test_esccontract.py, test_escproof.py
 # and test_packages.py, which sw-test runs.

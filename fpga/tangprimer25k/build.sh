@@ -82,16 +82,21 @@ case $target in
     # own DFFN* cells, which the GW5A-25 has: their clock stays on the global network and
     # nextpnr times the sampler's half-cycle path into the core (negedge -> posedge).
     NEG='t:$_DFF_N* t:$_DFFE_N*'
+    # Without the wide multiplexers (MUX2_LUT5 to MUX2_LUT8): each ties 2 to 16 LUTs into a fixed group, and with
+    # them the version 4 chip took 74 % of the LUTs and found no legal placement; without them it takes 65 % with the usual mapper.
+    SYN="synth_gowin -nowidelut -family gw5a -top escapement_board"
+    MAP="scratchpad -copy abc9.script.flow3 abc9.script"     # the LUT mapper's three-pass script: 63 %, and a shorter slowest path
+    PNR="--seed 2 --router router2"                      # nextpnr's result depends on the seed: this one met every check below
     yosys -q -l "$W/synth.log" \
-      -p "read_verilog -DESC_NO_CG $SRC; synth_gowin ${SYN_OPT:-} -family gw5a -top escapement_board -run :map_ffs;
+      -p "read_verilog -DESC_NO_CG $SRC; $MAP; $SYN -run :map_ffs;
           dfflegalize -cell \$_DFF_?P?_ r -cell \$_DFFE_?P?P_ r $NEG; techmap -map +/gowin/cells_map.v $NEG;
-          synth_gowin ${SYN_OPT:-} -family gw5a -top escapement_board -run map_ffs: -json $W/synth.json"
+          $SYN -run map_ffs: -json $W/synth.json"
     # --timing-allow-fail only because nextpnr flags hold at every block RAM address pin, even
     # for a lone register feeding a RAM on a fully global clock (nextpnr-0.11.1-47 on GW5A-25A:
     # 40 flags with the clock on L3 and on E2). The checks below replace it: clock routed by the
     # global router, measured skew, setup at 25 MHz, and no other hold flag.
     CLKSKEW_OUT="$W/clkskew.txt" nextpnr-himbaechel -q -l "$W/pnr.log" --json "$W/synth.json" --write "$W/pnr.json" \
-      $DEV ${PNR_OPT:-} --vopt cst="$W/chip.cst" --freq 25 --timing-allow-fail --post-route "$H/clkskew.py"
+      $DEV $PNR --vopt cst="$W/chip.cst" --freq 25 --timing-allow-fail --post-route "$H/clkskew.py"
     P="$W/pnr.log"; bad=0
     grep -q "'chip.clk' net was routed" "$P" || { echo "CHECK FAIL: chip.clk not routed by the global router"; bad=1; }
     if grep -q "Failed to route net 'chip.clk'" "$P"; then echo "CHECK FAIL: chip.clk fell back to general routing"; bad=1; fi
@@ -112,6 +117,7 @@ esac
 {
   echo "target: $target"
   echo "built: $(date -Is)"
+  [ "$target" != chip ] || { echo "mapping: $MAP"; echo "synthesis: $SYN"; }
   echo "tools: $(yosys -V | head -1); $(nextpnr-himbaechel --version 2>&1 | head -1)"
   if [ "$target" = chip ]; then
     repo_line sources src fpga/escapement_board.v fpga/escapement_sram_fpga.v

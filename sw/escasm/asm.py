@@ -240,7 +240,8 @@ def spans(image: Image, ctx: int) -> bool:
 def has_understudy(image: Image, ctx: int) -> bool:
     """Context ctx is in a pair with an understudy (4.0, docs/11 9.1)."""
     k = ctx & 2
-    return bool(image.ctx_under[ctx >> 1] and image.ctx_enable[k] and image.ctx_enable[k + 1])
+    lent = [image.ctx_pair[j] and not image.ctx_enable[j ^ 2] for j in (k, k + 1)]        # (both paired, or neither)
+    return bool(image.ctx_under[ctx >> 1] and image.ctx_enable[k] and image.ctx_enable[k + 1] and lent[0] == lent[1])
 
 
 def owns(image: Image, ctx: int, pin: int) -> bool:
@@ -307,7 +308,7 @@ def paged(pages: dict[int, Image]) -> Image:
     entry, enable, page = [0] * 4, [False] * 4, [0] * 4
     owned, owner, od = [False] * 13, [0] * 13, [False] * 8
     bank, pair, tape, tape_used = [False] * 4, [False] * 4, [0] * 256, set()
-    span, taken, span_partner = [False] * 4, {}, {}
+    span, taken, span_partner, under = [False] * 4, {}, {}, [False] * 2
     used = 0
     for p, img in sorted(pages.items()):
         sk = _span_ctx(img)
@@ -336,6 +337,7 @@ def paged(pages: dict[int, Image]) -> Image:
                 raise ValueError(f"context {k} is enabled by two images (pages {page[k]} and {p})")
             enable[k], entry[k], page[k] = True, img.entry_pcs[k], p
             bank[k], pair[k] = bool(img.ctx_bank[k]), bool(img.ctx_pair[k])
+            under[k >> 1] |= bool(img.ctx_under[k >> 1])
         for i in range(13):
             if img.pin_owned[i]:
                 if owned[i]:
@@ -358,7 +360,7 @@ def paged(pages: dict[int, Image]) -> Image:
                              f"context {sk}, which uses its page")
         page[j] = q
     return Image(words, entry, enable, owned, owner, od, {}, [], used, tape,
-                 sorted(tape_used), bank, pair, page, span)
+                 sorted(tape_used), bank, pair, page, span, ctx_under=under)
 
 
 _BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,

@@ -14,6 +14,7 @@ the corner-biased programs (corner coverage, 3.4).
 
 from __future__ import annotations
 
+from dataclasses import replace
 import copy
 import json
 import os
@@ -896,9 +897,10 @@ async def test_v4_understudy_random(dut):
 
 @cocotb.test()
 async def test_v4_understudy_lead_fault(dut):
-    """4.0: the lead's CONFIG faults it at an edge at which the understudy, running another program, commits an
-    STT: the understudy drives after that edge, so that store is written and those before it are not (9.1).
-    Both pairs, the two CONFIG lengths, an invalid configuration and a pin the pair does not own."""
+    """4.0: a CONFIG that the unit refuses faults both contexts of a pair at one edge, so no store of the understudy's, which
+    runs another program, is written (9.1): both pairs, the two CONFIG lengths, an invalid configuration and a pin the pair does
+    not own. And when the host stops the lead at an edge at which the understudy commits an STT, the understudy drives after
+    that edge: that store is written and those before it are not."""
     cocotb.start_soon(Clock(dut.clk, 40, unit="ns").start())
     failures = []
     for p in (0, 1):
@@ -909,10 +911,16 @@ async def test_v4_understudy_lead_fault(dut):
                              f".tape 0xF0, {words}\n.tape 0, {', '.join(['0xAAAA5555'] * 16)}\n"
                              f"k: LDT r0, r3, 0xE0\n LINE r0\nw: JMP w\nu:\n{stores} HALT\n")
             image.ctx_under = [p == 0, p == 1]
-            errs, m = await under_one(dut, f"pair {p}, {what}", image, 120, lambda: ((lambda t, o, oe: 0), None), {})
-            written = [n for n in range(16) if m.tape[n] == 0]
-            if errs or written != list(range(first, 16)) or not m.ff.valid:
-                failures.append(f"pair {p}, {what}: written {written}")
+            quiet = replace(image, words=[w if i != image.symbols["w"] - 1 else image.words[image.symbols["w"]] for i, w in enumerate(image.words)])
+            at = 4 * first + 4 + 2 * p                       # an edge of the understudy's before the unit's answer
+            for ev, want, fault in (({}, [], True), (dict(cstop={at: 1 << 2 * p}), None, False)):
+                errs, m = await under_one(dut, f"pair {p}, {what}, {ev}", image if not ev else quiet, 120, lambda: ((lambda t, o, oe: 0), None), ev)
+                written = [n for n in range(16) if m.tape[n] == 0]
+                if ev:
+                    want = list(range(written[0] if written else 16, 16))
+                ends = [m.ctx[2 * p + j].state == 3 for j in (0, 1)]
+                if errs or written != want or m.ff.valid != fault or ends != [fault, fault] or (ev and not 0 < len(written) < 16):
+                    failures.append(f"pair {p}, {what}, {ev}: written {written}, faulted {ends}")
     assert not failures, failures
 
 

@@ -45,16 +45,20 @@ def yosys(source, out, name, commands):
                    cwd=source, check=True)
 
 
-def replay(source, bench, out, sources):
+def replay(source, bench, out, sources, manifest):
     # The v3.4 bench read the artwork module and removed its instance before synthesis.
     art = "hierarchy -top escapement_board; delete tt_um_escapement/t:escapement_art;"
     legacy = art if "src/escapement_art.v" in sources else ""
-    synth = f"synth_gowin -family gw5a -top {TOP}"
+    # the options the build recorded (none before version 4)
+    line = re.search(r"^synthesis: (synth_gowin .*)$", manifest.read_text(encoding="utf-8"), re.MULTILINE)
+    synth = line[1] if line else f"synth_gowin -family gw5a -top {TOP}"
+    line = re.search(r"^mapping: (scratchpad -copy [\w. ]+)$", manifest.read_text(encoding="utf-8"), re.MULTILINE)
+    mapper = line[1] + "\n" if line else ""
     neg = "t:$_DFF_N* t:$_DFFE_N*"
     yosys(source, out, "replay", f"""
 read_verilog -DESC_NO_CG {' '.join(sources)}
 {legacy}
-{synth} -run :map_ffs
+{mapper}{synth} -run :map_ffs
 select {TOP}
 write_json -selected "{out / 'before-ff.json'}"
 select -clear
@@ -261,6 +265,8 @@ endmodule
 """, encoding="utf-8")
     rtl = " ".join(name for name in sources if name not in {FPGA_RAM, FPGA_BOARD, "src/esc_line.v"})
     yosys(source, out, "reference", f"""
+read_verilog -DESC_NO_CG src/esc_line.v
+delete esc_line
 read_rtlil "{line / 'gate.il'}"
 rename gate esc_line
 read_verilog -lib {FPGA_RAM}
@@ -305,7 +311,7 @@ def main():
     source, bench, out = (p.resolve() for p in (args.source, args.bench, args.out))
     out.mkdir(parents=True, exist_ok=True)
     sources = check_manifest(source, bench, args.manifest or bench / "MANIFEST")
-    legacy = replay(source, bench, out, sources)
+    legacy = replay(source, bench, out, sources, args.manifest or bench / "MANIFEST")
     mapping, logic = out / "mapping", out / "rtl-logic"
     mapping.mkdir(exist_ok=True)
     logic.mkdir(exist_ok=True)

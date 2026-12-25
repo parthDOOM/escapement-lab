@@ -909,10 +909,10 @@ module esc_core #(
 
   // A pair with an understudy writes the tape once: an STT of the context that does not drive after
   // its edge writes nothing (sec. 9.1). The other context's commit is not at this edge, so what can
-  // end the driver here is a stop, or a fault that no commit makes: its CONFIG's, or a late head.
+  // end the driver here is a stop, or a late head.
   // the contexts that a refused CONFIG faults: the unit's owner, of a pair those of the two that have not ended
   assign     lu_cfgd = {4{lu_cfgf}} & lu_sel & ~cs_k & (live | {4{~lu_pair}});
-  wire [3:0] ends_k = cs_k | c_late | ({4{lu_cfgf}} & lu_sel);
+  wire [3:0] ends_k = cs_k | c_late;    // (a refused CONFIG ends both, and lets neither commit)
   wire [1:0] sw_go;                    // a swap changes pair p's driver at this edge
   wire [1:0] drv_s  = drv ^ sw_go;     // the driver after this edge, unless it ends at it
   assign stt_mute = und[cctx[1]] & (drv_s[cctx[1]] != cctx[0]) & ~ends_k[{cctx[1], drv_s[cctx[1]]}];
@@ -1833,7 +1833,7 @@ module esc_core #(
     assume ((pin_oe & ~pin_owned) == 13'd0);
     for (twf = 0; twf < 4; twf = twf + 1)
       if (c_state[2*twf +: 2] == 2'd3)
-        assume ((c_poe[13*twf +: 13] & pown[13*twf +: 13]) == 13'd0);
+        assume ((c_poe[13*twf +: 13] & pown[13*twf +: 13] & ~(lu_pair && lu_sel[twf] ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);
     if (!run) assume (pin_oe == 13'd0);
     if (lu_owned) assume ((lu_claimed & ~owned_by[8*lu_owner +: 8]) == 8'd0);
     if (!lu_owned) assume (lu_claimed == 8'd0 && lu_drv == 8'd0 && lu_rel == 8'd0);
@@ -1878,7 +1878,7 @@ module esc_core #(
     assert ((pin_oe & ~pin_owned) == 13'd0);                                     // lemma-group: faulted
     for (fk = 0; fk < 4; fk = fk + 1)
       if (c_state[2*fk +: 2] == 2'd3)
-        assert ((c_poe[13*fk +: 13] & pown[13*fk +: 13]) == 13'd0);  // lemma-group: faulted
+        assert ((c_poe[13*fk +: 13] & pown[13*fk +: 13] & ~(lu_pair && lu_sel[fk] ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);  // lemma-group: faulted  (a pair's unit keeps its pins)
     // A pair's copies of its pins cover no other pin and are off while stopped
     assert (((o_koe | o_uoe | o_kval | o_uval) & ~((pown[26 +: 13] & {13{und[1]}}) | (pown[0 +: 13] & {13{und[0]}}))) == 13'd0 || !run);  // lemma-group: faulted
     if (!run) assert ((o_koe | o_uoe) == 13'd0);  // lemma-group: faulted
@@ -1998,8 +1998,7 @@ module esc_core #(
   always @(posedge clk) if (f_past_valid && rst_n && $past(rst_n))
     for (f_s5 = 0; f_s5 < 4; f_s5 = f_s5 + 1) if ($past(rs_k[f_s5])) begin
       // (in a pair whose other context goes on, the unit does, with its pins)
-      assert ((c_poe[13*f_s5 +: 13] & pown[13*f_s5 +: 13]
-               & ~($past(lu_on && lu_sel[f_s5]) ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);  // lemma-group: faulted
+      assert ((c_poe[13*f_s5 +: 13] & pown[13*f_s5 +: 13] & ~($past(lu_on && lu_sel[f_s5]) ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);  // lemma-group: faulted
       if ($past(lu_sel[f_s5] && !lu_on)) assert (!lu_owned && lu_mode == 3'd0 && !lu_conf && !lu_cxl);  // lemma-group: restart
       if ($past(lu_sel[f_s5] && !lu_on)) assert (lu_status == 32'd0 && lu_e == 32'd0);  // lemma-group: restart
       if ($past(cap_sel[f_s5])) assert (cap_status == 32'd0 && cap_sel == 4'd0);  // lemma-group: restart

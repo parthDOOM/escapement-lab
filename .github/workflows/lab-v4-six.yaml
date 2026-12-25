@@ -1,10 +1,10 @@
-name: lab-v4-six
+name: lab-v4-six-r3
 
 # Every unit that passes is kept in a cache of its own share and source hash: re-running a failed job, or pushing
 # a change that leaves the sources alone, runs only the units still missing (lab/units.py).
 on:
   push:
-    branches: ['lab/v4-six']
+    branches: ['lab/v4-six-r3']
 
 jobs:
   core:
@@ -75,32 +75,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: "proof-${{ matrix.k }}-${{ github.run_attempt }}", path: "done\nlogs"}
-
-  software:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    strategy:
-      fail-fast: false
-      matrix:
-        k: [0, 1, 2, 3]
-    steps:
-      - uses: actions/checkout@v6
-      - id: src                  # before the run: it writes files beside the sources
-        run: echo "hash=${{ hashFiles('src/**', 'test/**', 'sw/**', 'firmware/**', 'isa/**', 'contracts/**', 'packages/**', 'protocols/**', 'layout/**') }}" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/iverilog
-      - uses: actions/setup-python@v6
-        with: {python-version: '3.11'}
-      - run: pip install -r test/requirements.txt pytest-xdist==3.8.0
-      - uses: actions/cache/restore@v4
-        with: {path: done, key: "done-sw-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: "done-sw-${{ matrix.k }}-${{ steps.src.outputs.hash }}-"}
-      - name: Units
-        run: python lab/units.py sw ${{ matrix.k }} 4 4 --minutes 330
-      - uses: actions/cache/save@v4
-        if: always()
-        with: {path: done, key: "done-sw-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}"}
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: {name: "sw-${{ matrix.k }}-${{ github.run_attempt }}", path: "done\nlogs"}
 
   pairs:
     runs-on: ubuntu-24.04
@@ -187,37 +161,6 @@ jobs:
         with: {python-version: '3.11'}
       - run: pip install -r test/requirements.txt
       - run: python test/cosim/run_parallel.py --jobs 4 --seeds 300 --seed0 $((800001 + 300 * ${{ matrix.k }})) --corner-seeds 150 --corner-seed0 $((1800001 + 150 * ${{ matrix.k }}))
-
-  fpga:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {v: a1, seed: 1, syn: ''}
-          - {v: a2, seed: 2, syn: ''}
-          - {v: a3, seed: 3, syn: ''}
-          - {v: n1, seed: 1, syn: '-nowidelut'}
-          - {v: n2, seed: 2, syn: '-nowidelut'}
-          - {v: n3, seed: 3, syn: '-nowidelut'}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with: {python-version: '3.11'}
-      - run: pip install -r test/requirements.txt
-      - uses: ./.github/actions/oss-cad-suite
-      - name: Bitstreams and bundles
-        run: |
-          export PNR_OPT="--seed ${{ matrix.seed }}" SYN_OPT="${{ matrix.syn }}" WORK=$PWD/fw ESC_REPO="escapement-lab ${GITHUB_SHA}, lab/v4-six"
-          bash fpga/tangprimer25k/build.sh chip
-          bash fpga/tangprimer25k/build.sh pinid
-          PYTHON=$(which -a python3 | grep -v oss-cad | head -1) bash fpga/tangprimer25k/build.sh bundles
-          mkdir -p fbench; cp fpga/tangprimer25k/build/chip/* fw/chip/synth.json fw/chip/chip.fs fw/chip/chip.cst fbench/
-      - uses: actions/upload-artifact@v7
-        with: {name: 'fpga-${{ matrix.v }}-${{ github.run_attempt }}', path: "fpga/tangprimer25k/build\nfbench"}
-      - name: FPGA netlist = RTL
-        run: mkdir -p feq && python3 formal/fpga_equiv.py $PWD $PWD/fbench $PWD/feq && echo "FPGA netlist = RTL"
 
   teeth:
     runs-on: ubuntu-24.04

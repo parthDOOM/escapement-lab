@@ -622,7 +622,7 @@ async def test_pc_range(dut):
 async def test_illegal(dut):
     env = await new_env(dut)
     for words in ([0x00000000, 0x01000001, 0xFFFFFFFF, 0x05000000],
-                  [0x08080000, 0x2C080000, 0x29000100, 0x31000001]):
+                  [0x08880000, 0x2C080000, 0x29000100, 0x31000001]):
         # ctx k at pc k -> fetch k, commit k+3
         src = "\n".join(f".entry {k}, w{k}" for k in range(4)) + "\n" + \
               "\n".join(f"w{k}: .word {w:#x}" for k, w in enumerate(words))
@@ -664,9 +664,9 @@ async def test_reserved_bits_decode(dut):
 
 @cocotb.test()
 async def test_reserved_bits_fault(dut):
-    """End to end: every word the ISS calls ILLEGAL because of one reserved bit (883, over
-    the 53 opcodes) and every unknown opcode (203) faults ILLEGAL at its first commit, four
-    contexts at a time. Words that differ only in a reserved bit are otherwise never run:
+    """End to end: every word the ISS calls ILLEGAL because of one reserved bit (840, over
+    the 53 opcodes), every register field that names r6 (43) and every unknown opcode (203) faults
+    ILLEGAL at its first commit, four contexts at a time. Words that differ only in a reserved bit are otherwise never run:
     the random programs draw raw words uniformly, about one in 256 per opcode."""
     from esciss.decode import ISA
     # 3.1: a format B target's bit 8 decodes (the field is [8:0]) but faults ILLEGAL in a
@@ -674,7 +674,12 @@ async def test_reserved_bits_fault(dut):
     words = [(op << 24) | (1 << b) for op in sorted(ISA.by_op) for b in range(24)
              if _iss_illegal((op << 24) | (1 << b)) or (ISA.by_op[op].format == "B" and b == 8)]
     words += [op << 24 for op in range(256) if op not in ISA.by_op]
-    assert len(words) == 883 + 203
+    # r6: a field's third bit and the upper of its other two; each alone names a register
+    r6 = [(op << 24) | (1 << a) | (1 << b) for op in sorted(ISA.by_op) for a, b in ((23, 19), (21, 18), (15, 13))
+          if _iss_illegal((op << 24) | (1 << a) | (1 << b))
+          and not (_iss_illegal((op << 24) | (1 << a)) or _iss_illegal((op << 24) | (1 << b)))]
+    assert len(words) == 840 + 203 and len(r6) == 43
+    words += r6
     env = await new_env(dut)
     d = env.dut
     # configuration of four contexts at pc 0-3, from the assembler

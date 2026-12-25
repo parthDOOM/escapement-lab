@@ -587,7 +587,7 @@ def test_random_programs_checked_implies_no_admit_fault():
 
 
 def test_usb_hid_replies_are_certified_exact_and_on_time():
-    """Every reply's deadline is the end of the host's packet + 72, on time on every path
+    """Every reply's deadline is the end of the host's packet + 96, on time on every path
     where the host keeps to USB timing; every GETL waiting on a reception starts waiting
     well before the shortest packet the firmware answers (eight SYNC and 24 token bits
     at the host's +500 ppm limit, then a 670 ns EOP, at least 528 ticks) could end."""
@@ -595,7 +595,7 @@ def test_usb_hid_replies_are_certified_exact_and_on_time():
     image = assemble_file(FW / "usb_hid.asm")
     c = certify(image)[0]
     assert c.status == "CHECKED" and c.replies_on_time, str(c)
-    assert len(c.sends) == 3 and all(x.turn == (72, 72) for x in c.sends.values()), str(c)
+    assert len(c.sends) == 4 and all(x.turn == (96, 96) for x in c.sends.values()), str(c)
     assert min(x.lead for x in c.sends.values()) >= 4
     assert c.getls and max(c.getls.values()) < 528, str(c)
     # falsifiable: on the ISS, every SEND commits at least its certified lead early
@@ -612,8 +612,8 @@ def test_usb_hid_replies_are_certified_exact_and_on_time():
 
 def test_a_short_turnaround_is_reported_as_a_possible_drop():
     src = (FW / "usb_hid.asm").read_text()
-    assert src.count(".equ TURN, 4 * P + 8") == 1
-    src = src.replace(".equ TURN, 4 * P + 8", ".equ TURN, 3 * P")
+    assert src.count(".equ TURN, 6 * P") == 1
+    src = src.replace(".equ TURN, 6 * P", ".equ TURN, 4 * P")
     c = certify(assemble(src, base_dir=FW))[0]
     assert c.status == "CHECKED" and not c.replies_on_time, str(c)
 
