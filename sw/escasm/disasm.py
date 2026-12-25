@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 from .asm import SYNTAX, REG_FIELDS
-from .isa import ISA, load_isa
+from .isa import ISA, fields, load_isa
 
 
 def disassemble(word: int, isa: ISA | None = None) -> str:
     isa = isa or load_isa()
     opc = isa.by_op.get((word >> 24) & 0xFF)
-    if opc is None or word & isa.reserved_mask(opc):
+    f = fields(isa, word)
+    if opc is None or f is None:
         return f".word 0x{word:08x}  ; ILLEGAL"
     parts = []
     for name in SYNTAX[opc.format]:
-        msb, lsb = opc.fields[name]
-        v = (word >> lsb) & ((1 << (msb - lsb + 1)) - 1)
+        v = f[name]
         if name in REG_FIELDS:
             parts.append(f"r{v}")
         elif name == "dir":

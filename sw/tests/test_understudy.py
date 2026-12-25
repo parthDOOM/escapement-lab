@@ -19,8 +19,8 @@ FW = REPO / "firmware"
 sys.path.insert(0, str(REPO / "test" / "cosim"))
 from fw_cases import FIRMWARE_CASES, fw_image  # noqa: E402
 
-# one program of each kind: made edges, answered edges, open drain, bank B, pair mode, tape, mailboxes
-CASES = ["ws2812", "uart_tx_gen", "spi_mode3", "spi_target", "i2c_ctrl", "jtag_idcode", "swd_idcode",
+# one program of each kind: made edges, answered edges, open drain, bank B, pair mode, tape, mailboxes, the line unit
+CASES = ["spi_tx", "ws2812_lu", "can_tx_lu", "ws2812", "uart_tx_gen", "spi_mode3", "spi_target", "i2c_ctrl", "jtag_idcode", "swd_idcode",
          "lin_tx", "flexray_tx", "snes_pad", "microwire_93c46", "onewire"]
 LEVELS = [("uio_out", "uio_oe"), ("ob", None)]
 
@@ -187,10 +187,21 @@ def test_the_driver_alone_writes_the_tape():
     assert writes[0] == 9 and all(b - a in (0, 1) for a, b in zip(writes, writes[1:]))
 
 
-def test_an_understudy_may_not_take_the_line_unit():
+def test_a_pair_owns_the_line_unit_together():
+    """9.1: both contexts' requests are one request to the unit, whose owner is the pair; no difference is flagged."""
     m = Machine(understudy(assemble_file(FW / "spi_tx.asm")))
     m.run(400, stop_when_idle=False)
-    assert m.live[:2] == [True, False] and (m.ff.ctx, m.ff.cause, m.ff.subcode) == (1, 3, 2)
+    assert m.live[:2] == [True, True] and not m.ff.valid and m.lu.owner == 0 and m.differ == [False, False]
+
+
+def test_a_request_of_one_context_alone_sets_the_flag():
+    """... and what only one of the two asks of the unit is a difference, though no pin shows it."""
+    text = (FW / "spi_tx.asm").read_text()
+    a, b = (understudy(assemble(t), 1) for t in (text, text.replace("LINE", "NOP ;", 1)))
+    a.words[256:512] = b.words[256:512]                              # (the understudy's page)
+    m = Machine(a)
+    m.run(60, stop_when_idle=False)
+    assert m.differ[0]
 
 
 def test_the_image_round_trips_and_refuses_two_contexts():
@@ -262,7 +273,7 @@ def test_what_an_update_refuses():
     from eschost.live import plan_update, with_understudy
     ee = assemble(EEPROM, base_dir=FW)
     with pytest.raises(ValueError, match="shared unit"):
-        with_understudy(assemble_file(FW / "spi_tx.asm"), 1)
+        with_understudy(assemble(".entry 0, m\n.own 0, 0\nm: CAPT r0\n HALT\n"), 1)
     with pytest.raises(ValueError, match="share a page"):
         plan_update(understudy(ee), understudy(ee), 1)
     with pytest.raises(ValueError, match="not in a pair"):
@@ -286,23 +297,34 @@ def test_an_older_chip_is_refused():
     assert plan_write_cfg(0, 0, 0, 0, 0, 0, 0, 0, 0b0101, v.ctx_under_mask)[0][-1] == 0b100101
 
 
-# the lead's CONFIG is invalid (all-zero words) and faults it at E_16; the understudy runs another program,
-# whose fourth STT commits at that edge
+# the lead's CONFIG is invalid (all-zero words); the understudy runs another program, of stores
 CONFIG_FAULT = (".entry 0, k\n.entry 1, u\n.own 0, 0\n.tape 0xE0, 0x300000F0\n.tape 0xF0, 0\n.tape 0xF1, 0\n"
                 ".tape 0xF2, 0\nk: LDT r0, r3, 0xE0\n LINE r0\nw: JMP w\nu:\n"
                 + "".join(f" STT r2, r3, {n}\n" for n in range(12)) + " HALT\n")
 
 
-def test_a_store_at_the_edge_where_the_lead_faults_is_written():
-    """9.1: an STT of the context that drives after its commit edge is written, and at E_16 that is the
-    understudy: its first three stores are muted, the fourth is not."""
-    image = assemble(CONFIG_FAULT)
+def test_a_store_at_the_edge_where_the_lead_is_stopped_is_written():
+    """9.1: an STT of the context that drives after its commit edge is written. The host stops the lead at E_16, so
+    from that edge on it is the understudy: its first three stores are muted, the fourth is not."""
+    image = assemble(CONFIG_FAULT.replace(" LINE r0", " NOP"))
     image.ctx_under = [True, False]
     m = Machine(image)
     m.tape[:12] = [0xAAAA5555] * 12
-    m.run(80, stop_when_idle=False)
-    assert (m.ff.valid, m.ff.ctx, m.ff.tick) == (True, 0, 16) and m.driver == [1, 0]
+    m.run(16, stop_when_idle=False)
+    m.host_ctx_stop(1)
+    m.run(64, stop_when_idle=False)
+    assert not m.ff.valid and m.driver == [1, 0]
     assert [n for n in range(12) if m.tape[n] == 0] == list(range(3, 12))
+
+
+def test_a_configuration_that_is_refused_ends_the_pair():
+    """9.1, 6.6: the unit is the pair's, so a CONFIG it refuses faults both: at E_17, a tick after a context alone."""
+    image = assemble(CONFIG_FAULT)
+    image.ctx_under = [True, False]
+    m = Machine(image)
+    m.run(80, stop_when_idle=False)
+    assert (m.ff.valid, m.ff.ctx, m.ff.cause, m.ff.subcode, m.ff.tick) == (True, 0, 3, 6, 17)
+    assert m.live[:2] == [False, False] and [c.state for c in m.ctx[:2]] == [3, 3]
 
 
 def test_a_pair_restarted_together_keeps_every_store():
@@ -415,7 +437,15 @@ def test_the_host_replaces_an_eeprom_and_no_write_is_lost():
 
 def test_a_swap_that_finds_no_quiet_is_taken_back():
     from eschost import Host
-    chip = Chip(understudy(assemble(".entry 0, m\n.own 0, 0\nm: JMP m\n")))
+    chip = Chip(understudy(assemble(".entry 0, m\n.own 0, 0\nm: STT r2, r3, 0\n JMP m\n")))
     with pytest.raises(OSError, match="never quiet"):
         Host(chip).pair_swap(0, 16, tries=5)
     assert chip.m.driver == [0, 0] and chip.m.swap == [None, None]
+
+
+def test_a_loop_that_only_asks_for_work_is_quiet():
+    """9.1 Swap: the window counts what acts outside the two contexts. A loop that polls its mailbox acts on nothing,
+    so such a pair swaps at once."""
+    from eschost import Host
+    chip = Chip(understudy(assemble(".entry 0, m\n.own 0, 0\nm: RXREADY\n JZ m\n POP r0\n JMP m\n")))
+    assert Host(chip).pair_swap(0, 16, tries=5) == 1 and chip.m.driver == [1, 0]

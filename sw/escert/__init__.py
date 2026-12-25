@@ -80,6 +80,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from escasm import Image, load_isa, owns, page_view
+from escasm.isa import fields as isa_fields
 
 ISA = load_isa()
 INF = float("inf")
@@ -103,11 +104,12 @@ THRESHOLDS = tuple(sorted({-HALF, -65536, -1024, -256, -64, -16, -1, 0, 16, 64, 
                            HALF - 1} | {s * (1 << k) for k in (20, 24, 28) for s in (-1, 1)}))
 
 NOW, TMR = 0, 1
-R = [2, 3, 4, 5]
+NREG = ISA.registers
+R = [2, 3, 4, 5, 14, 15]
 F = [6, 7, 8, 9]
 LUE, LUA, GE = 10, 11, 12     # line unit: job end, receiver armed, end returned by GETL
 SCR = 13                      # scratch: the commit tick before a wait (see _align)
-NV = 14
+NV = 16
 # The most ticks a packet can last from its deadline, whatever its configuration (sec. 6.6): 64
 # prefix, 8 header, 8191 stream and 32 CRC bits, a stuff bit after each, 3 + 1 end-of-packet
 # symbols, in symbols of 8 cells of 4096 ticks. About a quarter of the 2^31 ticks past which the
@@ -420,9 +422,9 @@ def _decode(word: int, last: int = 255):
     reserved unless the context spans (3.1). The default is the 256-word context, so a
     caller that does not pass its view's size only ever loses precision."""
     opc = ISA.by_op.get((word >> 24) & 0xFF)
-    if opc is None or word & ISA.reserved_mask(opc):
+    f = isa_fields(ISA, word)
+    if f is None:
         return None, {}
-    f = {n: (word >> lsb) & ((1 << (msb - lsb + 1)) - 1) for n, (msb, lsb) in opc.fields.items()}
     if opc.format == "B" and f["target"] > last:
         return None, {}
     return opc.name, f
@@ -733,7 +735,7 @@ def _fixed_regs(image: Image, ctx: int) -> set:
     """Registers no reachable instruction of the context writes: they hold 0 (sec. 9)."""
     image = page_view(image, ctx)
     written = {_writes(*_decode(image.words[pc], len(image.words) - 1)) for pc in _reach(image, ctx)}
-    return {r for r in range(4) if r not in written}
+    return {r for r in range(NREG) if r not in written}
 
 
 # --------------------------------------------------------------------------- tape values
@@ -741,7 +743,7 @@ def _fixed_regs(image: Image, ctx: int) -> set:
 # A sound bound on what every tape word can hold during a run, so that a word read as a
 # constant (a CONFIG block, a table) is one that no STT, receive or capture of any context can
 # change. A value is a set of unsigned 32-bit numbers kept as at most VSETS disjoint intervals.
-# r0..r3 and sh are tracked at every reachable instruction of every enabled context, with the
+# r0..r5 and sh are tracked at every reachable instruction of every enabled context, with the
 # loop counter exact up to LC_EXACT (counted loops unroll), Z when it is known (a branch on it
 # takes one way), a subroutine apart per call site (the link register), and a compare's
 # operands narrowed on the branch after it (C after CMP/CMPI is the unsigned borrow a < b, Z
@@ -889,7 +891,7 @@ def tape_values(image: Image) -> tuple:
     a receive or a capture may write. Sound over-approximation (see the section comment).
 
     Relations: besides each value, a context's state holds difference bounds x - y <= c
-    between r0..r3, sh and the tape words only that context writes, each by stores of one fixed
+    between r0..r5, sh and the tape words only that context writes, each by stores of one fixed
     address ("own words", read and written flow-sensitively in that context). A branch on a
     compare adds them (a != b with a <= b known gives a <= b - 1), and they narrow the values
     (a pointer that stops when it meets a bound kept in the tape stays below that bound).
@@ -972,10 +974,10 @@ def _tape_round(image, views, own, budget):
         code = {}
         entry = view.entry_pcs[k]
         mine = sorted(own[k])
-        tix = {a: 5 + i for i, a in enumerate(mine)}  # value index of an own word
-        nv = 5 + len(mine)
+        tix = {a: NREG + 1 + i for i, a in enumerate(mine)}  # value index of an own word
+        nv = NREG + 1 + len(mine)
         # an own word starts with any value it can hold (a context may be restarted)
-        init_vals = (_vc(0),) * 5 + tuple(T[a] for a in mine)
+        init_vals = (_vc(0),) * (NREG + 1) + tuple(T[a] for a in mine)
         init = (init_vals, None, frozenset({0}), 0, ())
         start = (entry, 0, 0, init[2])
         state = {start: init}
@@ -1102,13 +1104,13 @@ def _tape_round(image, views, own, budget):
                 n = f["n"]
                 D = setv(f["rd"], _vmap(v[f["rd"]], lambda a, b: (a >> n, b >> n)), D)
             elif name == "STSH":
-                v[f["rd"]] = v[4]
-                D = dassign(D, f["rd"], 4, 0)
+                v[f["rd"]] = v[NREG]
+                D = dassign(D, f["rd"], NREG, 0)
             elif name == "LDSH":
-                v[4] = v[f["rs"]]
-                D = dassign(D, 4, f["rs"], 0)
+                v[NREG] = v[f["rs"]]
+                D = dassign(D, NREG, f["rs"], 0)
             elif name == "EMITX":               # on COMPLETE, the only way on: sh shifts one
-                D = setv(4, _vmap(v[4], (lambda a, b: (a << 1, b << 1) if (b << 1) <= M32_ else None)
+                D = setv(NREG, _vmap(v[NREG], (lambda a, b: (a << 1, b << 1) if (b << 1) <= M32_ else None)
                                   if f["dir"] else (lambda a, b: (a >> 1, b >> 1))), D)
             elif name in ("CMP", "CMPI"):
                 nf = (f["rd"], ("i", f["imm"]) if name == "CMPI" else ("r", f["rs"]))
@@ -1439,9 +1441,9 @@ def analyse(image: Image, ctx: int, max_states: int = 60_000, keys_lc: Optional[
     consts = const_tape(full) if lu_ctx else {}
     early, early_pcs = const_tape_before_stores(full, ctx) if lu_ctx else ({}, set())
     lu_users = [k for k, en in enumerate(image.ctx_enable) if en and _uses_line(full, k)]
-    init = St(z0, [("const", 0, 0) if i in tracked else ("top",) for i in range(4)], [], 0, 0,
+    init = St(z0, [("const", 0, 0) if i in tracked else ("top",) for i in range(NREG)], [], 0, 0,
               frozenset({0}))
-    for i in range(4):
+    for i in range(NREG):
         init.z.free(R[i])
     cert = Cert(ctx, "CHECKED")
     if lu_ctx and len(lu_users) > 1:
@@ -1527,8 +1529,8 @@ def analyse(image: Image, ctx: int, max_states: int = 60_000, keys_lc: Optional[
         if not 0 <= pc < len(words):
             flag(pc, "RANGE", "control leaves memory")
             return
-        live = live_at.get(pc, range(4))
-        for i in range(4):
+        live = live_at.get(pc, range(NREG))
+        for i in range(NREG):
             if i not in live and s.reg[i] != ("top",):
                 s.reg[i] = ("top",)
                 s.z.free(R[i])
@@ -1543,7 +1545,7 @@ def analyse(image: Image, ctx: int, max_states: int = 60_000, keys_lc: Optional[
                 # A constant that every key here already holds alike cannot multiply the
                 # keys, so it is kept (a MOVI just before a LINE: its operand stays known)
                 full = [k[4] for k in ks if len(k) == len(key)]
-                alike = [bool(full) and all(c[i] == key[4][i] for c in full) for i in range(4)]
+                alike = [bool(full) and all(c[i] == key[4][i] for c in full) for i in range(NREG)]
                 t.reg = [r if r[0] == "time" or alike[i] else ("top",)
                          for i, r in enumerate(t.reg)]
                 key = t.key(pc)
@@ -1715,7 +1717,7 @@ def analyse(image: Image, ctx: int, max_states: int = 60_000, keys_lc: Optional[
             base = ("const", 0, 0) if f["rb"] in fixed else s.reg[f["rb"]]
             v = (consts.get((int(base[1]) + f["imm"]) & 0xFF)
                  if base[0] == "const" and base[1] == base[2] else None)
-            if v is not None and f["ra"] in live_at.get(pc + 1, range(4)):   # (a dead load matters not)
+            if v is not None and f["ra"] in live_at.get(pc + 1, range(NREG)):   # (a dead load matters not)
                 const_reads.add((int(base[1]) + f["imm"]) & 0xFF)
             setreg(f["ra"], ("top",) if v is None else ("const", v, v))
         elif name in ("WAITP", "RXREADY", "TXREADY"):

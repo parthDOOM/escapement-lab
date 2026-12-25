@@ -66,7 +66,7 @@ module esc_digest_ref #(parameter GETM_FOLDS = 1) (
     input  wire [31:0] dbg_post_r0,
     input  wire [31:0] dbg_post_r1,
     input  wire [31:0] dbg_post_r2,
-    input  wire [31:0] dbg_post_r3,
+    input  wire [31:0] dbg_post_r3, dbg_post_r4, dbg_post_r5,
     output reg         m_valid,        // a start has been seen since reset
     output reg  [31:0] m_dg,           // model dg during this cycle's previous cycle (t)
     output wire [31:0] exp_dg,         // model dg during this cycle (after E_t)
@@ -84,14 +84,16 @@ module esc_digest_ref #(parameter GETM_FOLDS = 1) (
   wire [31:0] o_now = {uio_oe, uio_out, 3'b000, ob_out ^ 5'h1F, 8'h00};
 
   wire [7:0] op  = dbg_commit_insn[31:24];
-  wire [1:0] rd  = dbg_commit_insn[23:22];
+  wire [2:0] rd  = {dbg_commit_insn[19], dbg_commit_insn[23:22]};
   reg  [31:0] post_rd;
   always @(*)
     case (rd)
-      2'd0: post_rd = dbg_post_r0;
-      2'd1: post_rd = dbg_post_r1;
-      2'd2: post_rd = dbg_post_r2;
-      default: post_rd = dbg_post_r3;
+      3'd0: post_rd = dbg_post_r0;
+      3'd1: post_rd = dbg_post_r1;
+      3'd2: post_rd = dbg_post_r2;
+      3'd3: post_rd = dbg_post_r3;
+      3'd4: post_rd = dbg_post_r4;
+      default: post_rd = dbg_post_r5;
     endcase
   // (a sum of compares, not a case: Yosys turns a constant case into a ROM, whose contents
   // are free in a k-induction step)
@@ -171,7 +173,7 @@ module esc_digest_check #(parameter GETM_FOLDS = 1) (
     input  wire [31:0] dbg_post_r0,
     input  wire [31:0] dbg_post_r1,
     input  wire [31:0] dbg_post_r2,
-    input  wire [31:0] dbg_post_r3,
+    input  wire [31:0] dbg_post_r3, dbg_post_r4, dbg_post_r5,
     input  wire [4:0]  dbg_sel,
     input  wire [31:0] dbg_rdata,
     input  wire [31:0] dg,            // the RTL's digest register
@@ -192,7 +194,7 @@ module esc_digest_check #(parameter GETM_FOLDS = 1) (
     .dbg_commit_pc(dbg_commit_pc), .dbg_commit_insn(dbg_commit_insn),
     .dbg_commit_outcome(dbg_commit_outcome),
     .dbg_post_r0(dbg_post_r0), .dbg_post_r1(dbg_post_r1),
-    .dbg_post_r2(dbg_post_r2), .dbg_post_r3(dbg_post_r3),
+    .dbg_post_r2(dbg_post_r2), .dbg_post_r3(dbg_post_r3), .dbg_post_r4(dbg_post_r4), .dbg_post_r5(dbg_post_r5),
     .m_valid(m_valid), .m_dg(m_dg), .exp_dg(exp_dg),
     .o_p_out(p_out), .o_opins(r_opins), .o_ldt(r_ldt), .o_outchg(r_outchg), .o_run(r_run),
     .o_stop(r_stop), .o_start(r_start), .o_listed(listed));

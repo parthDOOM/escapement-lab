@@ -54,7 +54,7 @@ module esc_ni_env (
     input wire         wr_a, wr_b,
     input wire [1:0]   wp_a, wp_b
 );
-  localparam integer GR = 128, CW = 609 + GR;  // a context's flip-flops: its general registers, all of them
+  localparam integer GR = 192, CW = 609 + GR;  // a context's flip-flops: its general registers, all of them
   (* anyconst *) reg [1:0]  j;
   wire [3:0]   jb = 4'd1 << j;
   (* anyconst *) reg [3:0]  ctx_enable, ctx_bank, ctx_pair;
@@ -110,7 +110,7 @@ module esc_ni_env (
 
   wire [9:0]    ia, ib;
   wire          rea, reb;
-  wire [1279:0] oa, ob;
+  wire [1535:0] oa, ob;
   wire [25:0]   pa, pb;
   wire [1:0]    fqa, fqb;
   wire          cva, cvb;
@@ -130,14 +130,14 @@ module esc_ni_env (
       .mbx_tx_empty(TE), \
       .dbg_commit_valid(CV), .dbg_commit_ctx(CC), .dbg_commit_pc(CP), .dbg_commit_insn(CI), \
       .dbg_commit_outcome(CO), \
-      .dbg_post_r0(), .dbg_post_r1(), .dbg_post_r2(), .dbg_post_r3(), .dbg_post_sh(), \
+      .dbg_post_r0(), .dbg_post_r1(), .dbg_post_r2(), .dbg_post_r3(), .dbg_post_r4(), .dbg_post_r5(), .dbg_post_sh(), \
       .dbg_post_lc(), .dbg_post_tmr(), .dbg_post_z(), .dbg_post_c(), .dbg_post_pc(), \
       .dbg_sel_ctx(dbg_sel_ctx), .dbg_sel(dbg_sel), .dbg_rdata(), \
       .tape_addr(), .tape_re(), .tape_we(), .tape_wdata(), .tape_rdata(tape_rdata), .tape_busy(), \
       .tape_host_we(tape_host_we), .tape_ack(tape_ack), .tape_ack_v(tape_ack_v), \
       .f_ctx_obs(O), .f_pins(P), .f_fq(FQ), .f_ctx_all(CA), .f_core(FC), .f_lu(LU), .f_park(PK), .f_und(UN));
   wire [4*CW-1:0] caa, cab;
-  wire [346:0]  fca, fcb;
+  wire [347:0]  fca, fcb;
   wire [32:0]   lua, lub;
   wire [144:0]  pka, pkb;
   `NI_CORE(u_a, rd_a, cstop_a, cstart_a, irqc_a, push_a, pdata_a, pop_a, ia, rea, oa, pa, fqa, cva, cca, cpa, cia, coa, caa, fca, lua, wr_a, wp_a, pka, rfa, tea, una, cswap_a, swapv_a)
@@ -194,7 +194,7 @@ module esc_ni_env (
   reg f_past = 1'b0;
   always @(posedge clk) f_past <= 1'b1;
   always @(*) if (f_past && rst_n && !init) begin
-    ni_state: assert (oa[320*j +: 320] == ob[320*j +: 320]);
+    ni_state: assert (oa[384*j +: 384] == ob[384*j +: 384]);
 `ifndef ESC_NI_UNDER
     ni_pins:  assert (((pa ^ pb) & {own_j, own_j}) == 26'd0);
     // (4.0, esc_core.v f_und: the other pair's own pin copies, k_val to u_oe, never hold one of j's pins)
@@ -229,7 +229,7 @@ module esc_ni_env (
   wire [31:0] a_q_ld;
   wire [3:0] a_rs_pend;
   wire [3:0] a_q_ldk;
-  wire [1:0] a_ld_rd;
+  wire [2:0] a_ld_rd;
   wire [1:0] a_ld_ctx;
   wire a_ld_v;
   wire [15:0] a_lead16;
@@ -268,7 +268,7 @@ module esc_ni_env (
   wire [31:0] b_q_ld;
   wire [3:0] b_rs_pend;
   wire [3:0] b_q_ldk;
-  wire [1:0] b_ld_rd;
+  wire [2:0] b_ld_rd;
   wire [1:0] b_ld_ctx;
   wire b_ld_v;
   wire [15:0] b_lead16;

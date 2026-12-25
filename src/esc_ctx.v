@@ -44,7 +44,7 @@ module esc_ctx (
     input  wire        cm_waitfull,   // WAIT caused by a full FIFO (sec. 7.4)
     input  wire        fault,         // this context faults at this edge
     input  wire        w_rd_we,
-    input  wire [1:0]  w_rd_idx,
+    input  wire [2:0]  w_rd_idx,
     input  wire [31:0] w_rd_data,
     input  wire        w_z_we,
     input  wire        w_z,
@@ -71,7 +71,7 @@ module esc_ctx (
     input  wire [31:0] w_tx_data,
     // ---- deferred LDT write (the LDT committed at the previous edge, sec. 7.6)
     input  wire        ld_we,
-    input  wire [1:0]  ld_idx,
+    input  wire [2:0]  ld_idx,
     input  wire [31:0] ld_data,
     // ---- D-40: the write data of the last edge, from the core's shared flip-flops:
     // the latch banks (esc_lreg) copy these while their gated clock is high
@@ -92,6 +92,12 @@ module esc_ctx (
     output wire [31:0] o_r1,
     output wire [31:0] o_r2,
     output wire [31:0] o_r3,
+    output wire [31:0] o_r4,
+    output wire [31:0] o_r5,
+    // the operand reads of the X stage and the host's: each slot chooses its register, so that
+    // one word a port crosses to the core
+    input  wire [2:0]  rd_a, rd_b, rd_d,
+    output wire [31:0] o_opa, o_opb, o_opd,
     output wire [31:0] o_sh,
     output reg  [15:0] o_lc,
     output wire [31:0] o_tmr,
@@ -137,7 +143,7 @@ module esc_ctx (
 `ifdef ESC_NI
     // formal only (formal/esc_ni_ind.sby): every flip-flop of this context, for the
     // non-interference miter's inductive invariant
-    , output wire [736:0] f_all
+    , output wire [800:0] f_all
 `endif
 );
 
@@ -367,9 +373,11 @@ module esc_ctx (
   // (priority: rst_n, then start_i, then the edge's effects); when en is low the bank holds.
   wire       st   = start_i;
   wire       upd = ~start_i;                    // the always block's final else-branch
-  wire       ldk0 = ld_we & (ld_idx == 2'd0), ldk1 = ld_we & (ld_idx == 2'd1);
-  wire       ldk2 = ld_we & (ld_idx == 2'd2), ldk3 = ld_we & (ld_idx == 2'd3);
+  wire       ldk0 = ld_we & (ld_idx == 3'd0), ldk1 = ld_we & (ld_idx == 3'd1);
+  wire       ldk2 = ld_we & (ld_idx == 3'd2), ldk3 = ld_we & (ld_idx == 3'd3);
   wire       rdw  = cm_ok & w_rd_we;
+  wire       ldk4 = ld_we & (ld_idx == 3'd4);
+  wire       ldk5 = ld_we & (ld_idx == 3'd5);
   // A deferred LDT write never meets this context's own commit; if it did, LDT wins,
   // as the later assignment did.
   // D-40: the banks below except ish are latches; their
@@ -377,10 +385,12 @@ module esc_ctx (
   // when that edge's write here was a deferred LDT.
   wire [31:0] d_r  = st ? 32'd0 : ld_we ? ld_data : w_rd_data;
   wire [31:0] dq_r = q_ld_we ? q_ld : q_wr;
-  wire        en_r0 = st | (upd & ((rdw & (w_rd_idx == 2'd0)) | ldk0));
-  wire        en_r1 = st | (upd & ((rdw & (w_rd_idx == 2'd1)) | ldk1));
-  wire        en_r2 = st | (upd & ((rdw & (w_rd_idx == 2'd2)) | ldk2));
-  wire        en_r3 = st | (upd & ((rdw & (w_rd_idx == 2'd3)) | ldk3));
+  wire        en_r0 = st | (upd & ((rdw & (w_rd_idx == 3'd0)) | ldk0));
+  wire        en_r1 = st | (upd & ((rdw & (w_rd_idx == 3'd1)) | ldk1));
+  wire        en_r2 = st | (upd & ((rdw & (w_rd_idx == 3'd2)) | ldk2));
+  wire        en_r3 = st | (upd & ((rdw & (w_rd_idx == 3'd3)) | ldk3));
+  wire        en_r4 = st | (upd & ((rdw & (w_rd_idx == 3'd4)) | ldk4));
+  wire        en_r5 = st | (upd & ((rdw & (w_rd_idx == 3'd5)) | ldk5));
   wire        en_sh = st | (upd & cm_ok & w_sh_we);
   wire        en_tmr = st | (upd & cm_ok & w_tmr_we);
   wire [31:0] d_sh = st ? 32'd0 : w_sh, d_tmr = st ? start_tmr : w_tmr;
@@ -388,6 +398,18 @@ module esc_ctx (
   esc_lreg #(32) g_r1 (.clk(clk), .rst_n(rst_n), .en(en_r1), .d(d_r), .dq(dq_r), .q(o_r1));
   esc_lreg #(32) g_r2 (.clk(clk), .rst_n(rst_n), .en(en_r2), .d(d_r), .dq(dq_r), .q(o_r2));
   esc_lreg #(32) g_r3 (.clk(clk), .rst_n(rst_n), .en(en_r3), .d(d_r), .dq(dq_r), .q(o_r3));
+  esc_lreg #(32) g_r4 (.clk(clk), .rst_n(rst_n), .en(en_r4), .d(d_r), .dq(dq_r), .q(o_r4));
+  esc_lreg #(32) g_r5 (.clk(clk), .rst_n(rst_n), .en(en_r5), .d(d_r), .dq(dq_r), .q(o_r5));
+  function [31:0] reg_of(input [2:0] i, input [255:0] r);
+    reg [31:0] lo, hi;
+    begin
+      lo = i[1] ? (i[0] ? r[96 +: 32] : r[64 +: 32]) : (i[0] ? r[32 +: 32] : r[0 +: 32]);
+      hi = i[1] ? (i[0] ? r[224 +: 32] : r[192 +: 32]) : (i[0] ? r[160 +: 32] : r[128 +: 32]);
+      reg_of = i[2] ? hi : lo;
+    end
+  endfunction
+  wire [255:0] rf = {32'd0, 32'd0, o_r5, o_r4, o_r3, o_r2, o_r1, o_r0};
+  assign o_opa = reg_of(rd_a, rf), o_opb = reg_of(rd_b, rf), o_opd = reg_of(rd_d, rf);
   esc_lreg #(32) g_sh (.clk(clk), .rst_n(rst_n), .en(en_sh), .d(d_sh), .dq(q_wr), .q(o_sh));
   esc_lreg #(32) g_tmr (.clk(clk), .rst_n(rst_n), .en(en_tmr), .d(d_tmr), .dq(q_tmr), .q(o_tmr));
   // ish: the block assigned ish_next every live edge; it differs from o_ish only on a
@@ -424,7 +446,7 @@ module esc_ctx (
                   o_min_lead, o_max_occ, o_wait_full, o_irq_p, o_irq_code,
                   head, due_q, late_q, h_q,
                   rx_cnt, tx_cnt, rx_rp, tx_rp,
-                  o_r0, o_r1, o_r2, o_r3, o_sh, o_tmr, o_ish,
+                  o_r0, o_r1, o_r2, o_r3, o_r4, o_r5, o_sh, o_tmr, o_ish,
                   ent0, ent1, ent2, ent3, rx0, rx1, tx0, tx1};
 `endif
 

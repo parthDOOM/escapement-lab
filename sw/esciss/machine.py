@@ -28,6 +28,7 @@ ambiguous are marked "SPEC-Q n" and listed in SPEC_QUESTIONS.md.
 from __future__ import annotations
 
 import json
+import copy
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -139,7 +140,7 @@ class InFlight:
 class Context:
     """§4 per-context state."""
     state: int = IDLE
-    r: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    r: list[int] = field(default_factory=lambda: [0] * ISA.registers)
     sh: int = 0
     lc: int = 0
     tmr: int = 0
@@ -272,6 +273,12 @@ class _Done(Exception):
 # --------------------------------------------------------------------------- machine
 
 
+# §9.1 Swap: instructions that act on nothing outside their context
+QUIET_OPS = {op for op, i in ISA.by_op.items() if i.name in (
+    "NOP MOV MOVI MOVHI ADD SUB AND OR XOR CMP TSTI SHL SHR ADDI CMPI LDSH STSH JMP "
+    "JZ JNZ JC JNC DJNZ LDLC CALL RET RDTIME SETT ADDT ADDTR WAITT GETP RXREADY TXREADY").split()}
+
+
 class Machine:
     def __init__(self, image: Image, board: Optional[Board] = None,
                  board_b: Optional[BoardB] = None, half: Optional[Half] = None,
@@ -320,6 +327,7 @@ class Machine:
         # Understudy (4.0, §9.1): pair p's context 2p + 1 repeats context 2p one tick behind
         under = list(getattr(image, "ctx_under", [0] * 2)) + [0] * 2
         self.under = [bool(under[p]) and self.ctx_enable[2 * p] and self.ctx_enable[2 * p + 1]
+                      and self.pair_on[2 * p] == self.pair_on[2 * p + 1]
                       for p in range(2)]
         self.pair_pins = [sum(1 << i for i in range(N_PHYS) if self.pin_owned[i]
                               and self.pin_owner[i] >> 1 == p) if self.under[p] else 0 for p in range(2)]
@@ -360,6 +368,7 @@ class Machine:
         self.s2 = 0
         self.s3 = 0                                # psync during the cycle before (§9.1)
         self.h2 = 0                                # the falling-edge sample, re-timed;
+        self.h4 = 0
         self.h3 = 0                                # h3 is half a tick older than s2
         self.pin_before = 0                        # the inputs of the previous cycle
         self.ff = FirstFault()
@@ -368,6 +377,12 @@ class Machine:
         self.mon = Monitor()                       # bus timing monitor
         self.lu = LineUnit()
         self._lu_acc = False
+        self._acc_next = False                     # §9.1: a pair's unit uses the port in the next cycle
+        self._lu_prev = self.lu                    # the unit's state during the cycle before, the understudy's view
+        self._ask_differ = [False, False]
+        self._ev_op = None                         # the pair whose lead's op reaches the unit in this cycle
+        self._k_ev = [None, None]                  # the lead's unit events of the edge before
+        self.lupv = self.lupo = 0                  # the levels and enables a pair's unit drives
         self._lu_busy_port = False
         self.dg = 0xFFFFFFFF
         self._ld_dg: Optional[int] = None
@@ -571,6 +586,8 @@ class Machine:
                     }.get(sel, 0)
         if sel <= 3:
             return x.r[sel]
+        if sel in (11, 12):
+            return x.r[sel - 7]
         if sel == 4:
             return x.sh
         if sel == 5:
@@ -628,6 +645,7 @@ class Machine:
         self.s3 = self.s2
         self.s2 = self.s1
         self.s1 = pins_in
+        self.h4 = self.h3
         self.h3 = self.h2
         self.h2 = h & 0x1FFF
         self.pin_before = pins_in
@@ -636,6 +654,14 @@ class Machine:
         if self.under[k >> 1]:                     # §9.1: both own the pair's pins
             return bool(self.pair_pins[k >> 1] >> p & 1)
         return self.pin_owned[p] and self.pin_owner[p] == k
+
+    def _lead(self, k: int) -> int:
+        """The context the line unit counts as its owner for k (§9.1): a pair's lead."""
+        return k & 2 if self.under[k >> 1] else k
+
+    def _luv(self, k: int) -> LineUnit:
+        """The line unit as context k sees it: an understudy sees the cycle before (§9.1)."""
+        return self._lu_prev if self._is_under(k) else self.lu
 
     def _is_under(self, k: int) -> bool:
         return self.under[k >> 1] and k & 1 == 1
@@ -781,10 +807,15 @@ class Machine:
         # owner's LDT/STT then waits) and a CONFIG completing at E_t that faults the owner
         lu = self.lu
         lu_owner = lu.owner
-        self._lu_acc = lu.access_scheduled(t)
-        cfg_fault = (lu.config_fault(t, lambda j: self._owns(lu_owner, j))
+        paired = lu_owner is not None and self.under[lu_owner >> 1]    # (§9.1: its own tick is t - 1)
+        lu.lag = int(paired)
+        self._lu_acc = self._acc_next if paired else lu.access_scheduled(t)
+        self._acc_next = paired and lu.access_scheduled(t)
+        cfg_fault = (lu.config_fault(t - paired, lambda j: self._owns(lu_owner, j))
                      if lu_owner is not None else None)
-        claimed_t = lu.claimed                     # claimed during cycle t (§6.6)
+        cfg_dead = [] if cfg_fault is None else [lu_owner, lu_owner + 1] if paired else [lu_owner]
+        self._ev_op = next((p for p in range(2) if self._k_ev[p] is not None and self._k_ev[p][0] is not None), None)
+        claims = [v.claimed if (v := self._luv(k)).owner == self._lead(k) else 0 for k in range(N_CTX)]
 
         # ---- plan: the commit at E_t, context j = (t - 3) mod 4 (§3)
         commit: Optional[Commit] = None
@@ -798,7 +829,7 @@ class Machine:
             # commit cycle (only possible after LATE_HEAD) is discarded, like §9 Stop; so
             # is one fetched from a PC that is not the context's (a wrong guess), and one
             # whose context a CTX_STOP stops at E_t.
-            if xj.state == RUNNING and fl.pc == xj.pc and not raw_stop >> j & 1:
+            if xj.state == RUNNING and fl.pc == xj.pc and not raw_stop >> j & 1 and not (paired and j in cfg_dead):
                 commit = self._commit(j, fl, tick[j], views[j], plans[j])
             elif cover.ON:
                 cover.discard(self, j)
@@ -823,9 +854,10 @@ class Machine:
         dead = 0
         owner_faulted = False
         line_retired = False
+        lr: set[int] = set()
         late_pc: dict[int, int] = {}               # late heads whose record waits (§8)
         swapped = False
-        ends = cs | sum(1 << k for k in range(N_CTX) if plans[k].late or cfg_fault is not None and k == lu_owner)
+        ends = cs | sum(1 << k for k in range(N_CTX) if plans[k].late or k in cfg_dead)
         for k, x in enumerate(self.ctx):
             if swapped != self._is_under(k):       # the pin copies this context writes
                 new_val, new_oe, other_val, other_oe = other_val, other_oe, new_val, new_oe
@@ -855,7 +887,7 @@ class Machine:
                                      tm, new_oe)
                 owner_faulted |= k == lu_owner
                 continue
-            if cfg_fault is not None and k == lu_owner:
+            if k in cfg_dead:
                 # §6.6 CONFIG completing at E_t faults the owner (never on its commit edge);
                 # like any fault it cancels the retirement at this edge (§8).
                 dead |= 1 << k
@@ -883,7 +915,7 @@ class Machine:
                 e = x.fifo.pop(0)
                 assert e is p.retire
                 if e.kind == DRIVE:                # §6.3 onto the context's bank
-                    mask = e.mask & ~(claimed_t if k == lu_owner else 0)   # §6.6
+                    mask = e.mask & ~claims[k]         # §6.6
                     pm = to_phys(bank, mask)
                     new_val = (new_val & ~pm) | (to_phys(bank, e.value) & pm)
                     new_oe = (new_oe & ~pm) | (to_phys(bank, e.oe) & pm)
@@ -891,6 +923,7 @@ class Machine:
                     x.ish = shift_in(x.ish, (sync >> e.pin) & 1, e.dir)
                 elif e.kind == LINE:
                     line_retired = True            # §6.3: starts the line unit
+                    lr.add(k)
             if my_commit is not None:
                 self._apply_commit(x, my_commit, self._drives_after(k, ends))
         if swapped:
@@ -918,12 +951,58 @@ class Machine:
         if commit is not None and commit.outcome == "C":
             op = commit.lu_op
             halt_done = commit.halt and commit.k == lu_owner
+        ev = [None, None]                          # §9.1: what each pair's driver asks of the unit
+        surv = [False, False]
+        for p in range(2):
+            if not self.under[p]:
+                continue
+            k, u = 2 * p, 2 * p + 1
+            mine = [(op if commit is not None and commit.k == c else None, c in lr,
+                     commit is not None and commit.k == c and commit.outcome == "C" and bool(commit.halt)) for c in (k, u)]
+            after = [bool(rs >> c & 1 or live[c] and not dead >> c & 1) for c in (k, u)]
+            surv[p] = any(live[c] and not (dead | rs) >> c & 1 for c in (k, u))
+            d = self.driver[p]
+            d = 0 if rs >> k & 1 and self._ctx_start >> u & 1 else d ^ 1 if not after[d] and after[d ^ 1] else d
+            asked = [(e[0] and (e[0][0], e[0][1] >> 28 if e[0][0] == "LINE" else 0, e[0][1] & 0x3FFFFFFF), *e[1:]) for e in (self._k_ev[p] or (None, False, False), mine[1])]
+            self._ask_differ[p] = asked[0] != asked[1] and surv[p]
+            ev[p], self._k_ev[p] = mine[1] if d else self._k_ev[p], mine[0] if after[0] and not rs >> k & 1 else None
+            if ev[p] is not None and not (surv[p] and any(ev[p])):
+                ev[p] = None
+        q = lu_owner >> 1 if paired else next((p for p in range(2) if ev[p] is not None and ev[p][0] is not None), None)
+        if commit is not None and self.under[commit.k >> 1]:
+            op = None
+        self._lu_prev = copy.copy(lu)
+        if q is not None:
+            o, r, h = ev[q] or (None, False, False)
+            if o is not None:
+                o = (o[0], o[1], 2 * q)
+            lb = self.ctx_bank[2 * q]
+            if paired and not surv[q]:             # both ended: as OFF, as when a lone owner ends
+                new_oe, other_oe = new_oe & ~self.pair_pins[q], other_oe & ~self.pair_pins[q]
+                lu_pins, lu_tw, _ = lu.step(t - 1, self.tape, 0, owner_faulted=True)
+            else:
+                lu_pins, lu_tw, _ = lu.step(t - 1, self.tape, view(lb, self.s3), op=o, line_retired=r,
+                                            halt_completed=h, sync_h=view(lb, self.h4))
+            for w in lu_pins:                      # the unit's pins are the pair's: every copy gets them
+                pm = to_phys(lb, w.mask)
+                if w.val is not None:
+                    self.lupv = self.lupv & ~pm | to_phys(lb, w.val) & pm
+                self.lupo = self.lupo & ~pm | to_phys(lb, w.oe) & pm
+                pv, po = self.lupv & pm, self.lupo & pm
+                new_val, new_oe, other_val, other_oe = (new_val & ~pm | pv, new_oe & ~pm | po, other_val & ~pm | pv, other_oe & ~pm | po)
+                self.kval, self.koe = self.kval & ~pm | pv, self.koe & ~pm | po
+            if surv[q]:                            # and keeps them over the end or the restart of one context
+                pm = to_phys(lb, lu.claimed)
+                pv, po = self.lupv & pm, self.lupo & pm
+                new_val, new_oe, other_val, other_oe = (new_val & ~pm | pv, new_oe & ~pm | po, other_val & ~pm | pv, other_oe & ~pm | po)
+                self.kval, self.koe = self.kval & ~pm | pv, self.koe & ~pm | po
         lu_sync = views[lu_owner] if lu_owner is not None else 0
         lu_sync_h = view(self.ctx_bank[lu_owner], self.h3) if lu_owner is not None else 0
-        lu_pins, lu_tw, _ = lu.step(t, self.tape, lu_sync, owner_faulted=owner_faulted,
-                                    op=op, line_retired=line_retired, halt_completed=halt_done,
-                                    sync_h=lu_sync_h)
-        if lu.owner is not None:
+        if q is None:
+            lu_pins, lu_tw, _ = lu.step(t, self.tape, lu_sync, owner_faulted=owner_faulted,
+                                        op=op, line_retired=line_retired, halt_completed=halt_done,
+                                        sync_h=lu_sync_h)
+        if lu.owner is not None and q is None:
             lb = self.ctx_bank[lu.owner]
             for w in lu_pins:
                 pm = to_phys(lb, w.mask)
@@ -936,7 +1015,7 @@ class Machine:
             self._log_tape(a, w & M32)
         # §6.6: the port is busy in cycle t for a scheduled access, and in the commit cycle
         # of every SEND and LINE whatever its outcome
-        self._lu_busy_port = self._lu_acc or (
+        self._lu_busy_port = self._lu_acc or self._ev_op is not None or (
             commit is not None and ((commit.insn >> 24) & 0xFF) in (OP_SEND, OP_LINE))
 
         self._pins_edge(new_val & 0x1FFF, new_oe & 0x1FFF, other_val & 0x1FFF, other_oe & 0x1FFF,
@@ -948,7 +1027,7 @@ class Machine:
         # reset with it, and has no owner.
         for k in range(N_CTX):
             if rs >> k & 1:
-                if lu.owner == k:
+                if lu.owner == self._lead(k) and not surv[k >> 1]:
                     self.lu = LineUnit()
                 ctx = Context()
                 ctx.state = RUNNING if self.ctx_enable[k] else IDLE
@@ -978,7 +1057,7 @@ class Machine:
             unlike = m & ((koe ^ uoe) | koe & uoe & (kval ^ uval))
             if self._host_irq_clear >> u & 1:
                 self.differ[p] = False
-            if self.live[k] and self.live[u] and unlike:
+            if self.live[k] and self.live[u] and (unlike or self._ask_differ[p]):
                 self.differ[p] = True
             self.kval, self.koe = self.kval & ~m | val & m, self.koe & ~m | oe & m
             self.uval, self.uoe = self.uval & ~m | uval & m, self.uoe & ~m | uoe & m
@@ -997,7 +1076,8 @@ class Machine:
                 n = self._ctx_swap[p]
                 self.swap[p] = None if n is None else [n, True]
             elif w is not None:
-                w[1] |= commit is not None and commit.outcome == "C" and commit.k >> 1 == p
+                w[1] |= (commit is not None and commit.outcome == "C" and commit.k >> 1 == p
+                         and (commit.insn >> 24) & 0xFF not in QUIET_OPS)
                 if (tm + 1) % (16 << w[0]) == 0:               # the last tick of a window
                     if not w[1]:
                         self.swap[p], self.swap_go[p] = None, True
@@ -1211,7 +1291,7 @@ class Machine:
         x = self.ctx[cm.k]
         self.commits.append({
             "t": t, "ctx": cm.k, "pc": cm.pc, "insn": cm.insn, "outcome": cm.outcome,
-            "post": {"r0": x.r[0], "r1": x.r[1], "r2": x.r[2], "r3": x.r[3], "sh": x.sh,
+            "post": {"r0": x.r[0], "r1": x.r[1], "r2": x.r[2], "r3": x.r[3], "r4": x.r[4], "r5": x.r[5], "sh": x.sh,
                      "lc": x.lc, "tmr": x.tmr, "z": x.z, "c": x.c, "pc": x.pc},
         })
 
@@ -1271,14 +1351,14 @@ class Machine:
             self._wait(cm, full=True)
         if e.kind == DRIVE and e.mask == 0:                             # 2
             self._fail(cm, "ADMIT", "MASK")
-        claimed = self.lu.claimed if self.lu.owner == k else 0         # §6.6
+        lu = self._luv(k)
+        claimed = lu.claimed if lu.owner == self._lead(k) else 0         # §6.6
         if e.kind == DRIVE and any((e.mask >> i) & 1 and (not self._owns(k, i)
                                                           or (claimed >> i) & 1)
                                    for i in range(N_PINS)):             # 3
             self._fail(cm, "ADMIT", "OWNER")
         if e.kind == LINE:                                              # 3 (SEND)
-            lu = self.lu
-            if lu.owner != k or not lu.configured or not lu.cfg.tx_pins:
+            if lu.owner != self._lead(k) or not lu.configured or not lu.cfg.tx_pins:
                 self._fail(cm, "ADMIT", "OWNER")
             if lu.engaged() or lu.cancelled:       # (a cancelled SEND's entry is queued, §6.6)
                 self._wait(cm)
@@ -1301,7 +1381,7 @@ class Machine:
         for x in self.ctx:
             ctxs.append({
                 "state": STATE_NAMES[x.state], "r0": x.r[0], "r1": x.r[1], "r2": x.r[2],
-                "r3": x.r[3], "sh": x.sh, "lc": x.lc, "tmr": x.tmr, "pc": x.pc, "lr": x.lr,
+                "r3": x.r[3], "r4": x.r[4], "r5": x.r[5], "sh": x.sh, "lc": x.lc, "tmr": x.tmr, "pc": x.pc, "lr": x.lr,
                 "z": x.z, "c": x.c, "ish": x.ish,
                 "min_lead": x.min_lead, "max_occupancy": x.max_occupancy,
                 "wait_full": x.wait_full, "fifo_count": len(x.fifo),
@@ -1502,7 +1582,7 @@ def _IRQ(m, x, k, cm, f, c, sync, q):
 
 def _HALT(m, x, k, cm, f, c, sync, q):
     # An owner of an engaged line unit waits too (§7.2)
-    if not q and not (m.lu.owner == k and m.lu.engaged()):
+    if not q and not (m._luv(k).owner == m._lead(k) and m._luv(k).engaged()):
         cm.halt = True
         cm.next_pc = cm.pc                            # PC unchanged (not sequential)
         cm.sequential = False
@@ -1592,14 +1672,14 @@ def _SEND(m, x, k, cm, f, c, sync, q):
 def _LINE(m, x, k, cm, f, c, sync, q):
     v = cm.r[f["rs"]]
     op = (v >> 28) & 0xF
-    lu = m.lu
+    lu = m._luv(k)
     if op > OP_CONFIG:
         Machine._fail(cm, "ILLEGAL")
     if op == OP_CONFIG:
-        if lu.owner is not None and lu.owner != k or m._is_under(k):     # (§9.1)
+        if lu.owner is not None and lu.owner != m._lead(k):
             Machine._fail(cm, "ADMIT", "OWNER")
     else:
-        if lu.owner != k or (op in (OP_RECV, OP_CRC) and not lu.configured):
+        if lu.owner != m._lead(k) or (op in (OP_RECV, OP_CRC) and not lu.configured):
             Machine._fail(cm, "ADMIT", "OWNER")
     if op != OP_OFF and lu.engaged():
         Machine._wait(cm)
@@ -1607,8 +1687,8 @@ def _LINE(m, x, k, cm, f, c, sync, q):
 
 
 def _GETL(m, x, k, cm, f, c, sync, q):
-    lu = m.lu
-    if lu.owner != k:
+    lu = m._luv(k)
+    if lu.owner != m._lead(k):
         Machine._fail(cm, "ADMIT", "OWNER")
     st = lu.status()                                  # status during cycle c
     if not lu.busy():
@@ -1628,7 +1708,9 @@ def _tape_addr(cm, f):
 
 def _lu_conflict(m, k, cm) -> None:
     """§6.6: the owner's LDT/STT waits in a cycle with a scheduled LU access."""
-    if m._lu_acc and m.lu.owner == k:
+    lead = m.lu.owner == k and m.under[k >> 1]                   # (§9.1: its understudy's cycle is the next one)
+    p = m._ev_op
+    if (m._acc_next if lead else m._lu_acc) or p is not None and not m.driver[p] ^ m.swap_go[p]:
         Machine._wait(cm)
 
 
@@ -1663,9 +1745,9 @@ def _MON(m, x, k, cm, f, c, sync, q):
 def _GETM(m, x, k, cm, f, c, sync, q):
     # Monitor state during cycle c (sel 0..2) and the line unit's whole bit count (3) and
     # CRC register (4) (the status word holds 9 and 16 bits of them), each for its owner only
-    sel, lu = f["imm"], m.lu
+    sel, lu = f["imm"], m._luv(k)
     if sel in (3, 4):
-        v = (lu.count if sel == 3 else lu.crc) if lu.owner == k else 0
+        v = (lu.count if sel == 3 else lu.crc) if lu.owner == m._lead(k) else 0
     else:
         v = m.mon.read(sel) if m.mon.owner == k else 0
     _write(cm, f["rd"], v & M32)

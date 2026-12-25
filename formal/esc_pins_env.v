@@ -6,7 +6,8 @@
  * One esc_pins, every input free but for what the core gives it (each proved in esc_core.v):
  *  - the configuration holds still during a run, and nothing acts on the pins outside one;
  *  - a DRIVE names only pins its context owns (H4), and the line unit only its owner's (L1);
- *  - the unit's owner is no understudy (its CONFIG faults, 9.1); lu_bank is its bank;
+ *  - the unit names a pair with an understudy by its lead (9.1); lu_bank is the owner's bank; lu_claim_u is
+ *    what it claimed a cycle ago, lu_on says that a context of its pair goes on after this edge;
  *  - a context that stops or faults at an edge does not restart at it.
  */
 `default_nettype none
@@ -28,6 +29,7 @@ module esc_pins_env (
     input wire [1:0]  lu_owner,
     input wire [7:0]  lu_claimed, lu_rel, lu_drv, lu_dval,
     input wire        lu_doe,
+    input wire [1:0]  lu_unlike,            // the contexts of pair p asked different things of the unit
     input wire [1:0]  differ_clr
 );
   // the run flag (9: a start wins over a stop)
@@ -35,7 +37,10 @@ module esc_pins_env (
   always @(posedge clk or negedge rst_n)
     if (!rst_n) run <= 1'b0; else if (start) run <= 1'b1; else if (stop) run <= 1'b0;
   wire [1:0] und = ctx_under & {&ctx_enable[3:2], &ctx_enable[1:0]};
-  wire [3:0] lu_sel = lu_owned ? 4'd1 << lu_owner : 4'd0;
+  wire       lu_pair = lu_owned & und[lu_owner[1]];
+  wire [3:0] lu_sel = lu_owned ? (lu_pair ? 4'd3 : 4'd1) << lu_owner : 4'd0;
+  reg  [7:0] lu_claim_u;
+  always @(posedge clk or negedge rst_n) if (!rst_n) lu_claim_u <= 8'd0; else lu_claim_u <= lu_claimed;
 
   wire [7:0]  uio_out, uio_oe, lu_view, lu_view_h;
   wire [4:0]  ob_out;
@@ -44,13 +49,16 @@ module esc_pins_env (
   wire [51:0] pown, c_poe, c_pval;
   wire [1:0]  drv, differ;
   wire [3:0]  live;
+  wire [1:0]  drv_n;
+  wire [3:0]  goes = live & ~dead_k & ~rs_k;
+  wire        lu_on = lu_pair & (|goes[{lu_owner[1], 1'b0} +: 2]);
   esc_pins dut (
       .clk(clk), .rst_n(rst_n), .start(start), .stop(stop), .run(run), .ctx_enable(ctx_enable),
       .ctx_bank(ctx_bank), .pin_owned(pin_owned), .pin_owner(pin_owner), .pin_od(pin_od), .und(und),
       .uio_in(uio_in), .ib_in(ib_in), .pin_h(pin_h), .uio_out(uio_out), .uio_oe(uio_oe), .ob_out(ob_out),
       .psync(psync), .vsync(vsync), .owned_by(owned_by), .pown(pown), .c_drv(c_drv), .c_dmask(c_dmask),
       .c_dval(c_dval), .c_doe(c_doe), .dead_k(dead_k), .rs_k(rs_k), .rs_both({rs_k[2], rs_k[0]} & u_waits), .sw_go(sw_go), .lu_owned(lu_owned),
-      .lu_bank(ctx_bank[lu_owner]), .lu_sel(lu_sel), .lu_view(lu_view), .lu_view_h(lu_view_h),
+      .lu_bank(ctx_bank[lu_owner]), .lu_sel(lu_sel), .lu_pair(lu_pair), .lu_on(lu_on), .lu_claim_u(lu_claim_u), .lu_unlike(lu_unlike), .drv_n(drv_n), .lu_view(lu_view), .lu_view_h(lu_view_h),
       .lu_claimed(lu_claimed), .lu_rel(lu_rel), .lu_drv(lu_drv), .lu_dval(lu_dval), .lu_doe(lu_doe),
       .differ_clr(differ_clr), .drv(drv), .live(live), .differ(differ), .pin_val(pin_val), .pin_oe(pin_oe),
       .c_poe(c_poe), .o_s1(o_s1), .o_s3(o_s3), .o_kval(o_kval), .o_koe(o_koe), .o_uval(o_uval),
@@ -71,6 +79,8 @@ module esc_pins_env (
   reg  [1:0]  n_dr, n_df;
   reg  [3:0]  own;                          // the contexts that own the pin (5, 9.1)
   reg         pv, po, qv, qo, un;           // the pin: as the lead or a lone context sets it, as u does
+  reg         lp, stay, wrt;                // the unit is this pair's; it keeps the pin; it writes it at this edge
+  reg         m_on;                         // a context of the unit's pair neither ends nor restarts at this edge
   integer     p, c;
   always @(*) begin
     n_lv = rs_k | (lv & ~dead_k);                                                     // 9.1 Driver
@@ -80,16 +90,23 @@ module esc_pins_env (
       if (rs_k[2*c] && u_waits[c]) n_dr[c] = 1'b0;                                    // or the lead of two that restart
     end
     n_df = df & ~(differ_clr & und);
+    m_on = |(lv[{lu_owner[1], 1'b0} +: 2] & ~dead_k[{lu_owner[1], 1'b0} +: 2] & ~rs_k[{lu_owner[1], 1'b0} +: 2]);
+    for (c = 0; c < 2; c = c + 1) if (und[c] && (&n_lv[2*c +: 2]) && lu_unlike[c]) n_df[c] = 1'b1;   // 9.1 Difference flag, the unit
     for (p = 0; p < 13; p = p + 1) begin
       un = pin_owned[p] & und[pin_owner[2*p + 1]];                                    // a pair's pin
       for (c = 0; c < 4; c = c + 1)
         own[c] = pin_owned[p] & ((pin_owner[2*p +: 2] == c[1:0]) | (un & pin_owner[2*p + 1] == c[1]));
       pv = un ? kval[p] : val[p];  po = un ? koe[p] : oe[p];
       qv = uval[p];                qo = uoe[p];
-      // 6.3 the DRIVEs that retire, but on a pin the unit claims (6.6); 8, 9 the releases
+      lp = un & lu_owned & (pin_owner[2*p + 1] == lu_owner[1]);
+      stay = lp & m_on & bit_at(ctx_bank[lu_owner], p[3:0], lu_claimed);
+      wrt = lp & (bit_at(ctx_bank[lu_owner], p[3:0], lu_rel) | bit_at(ctx_bank[lu_owner], p[3:0], lu_drv));
+      // 6.3 the DRIVEs that retire, but on a pin the unit claims (6.6; for an understudy, claims at this edge or
+      // the one before: its lead saw it so); 8, 9 the releases, but a pair keeps the unit's pins while one goes on
       for (c = 0; c < 4; c = c + 1)
         if (c_drv[c] && bit_at(ctx_bank[c], p[3:0], c_dmask[8*c +: 8])
-            && !(lu_owned && lu_owner == c[1:0] && bit_at(ctx_bank[c], p[3:0], lu_claimed))) begin
+            && !(lu_owned && lu_owner == c[1:0] && bit_at(ctx_bank[c], p[3:0], lu_claimed))
+            && !(lu_pair && {lu_owner[1], 1'b1} == c[1:0] && bit_at(ctx_bank[c], p[3:0], lu_claimed | lu_claim_u))) begin
           if (c[0] && und[c[1]]) begin
             qv = bit_at(ctx_bank[c], p[3:0], c_dval[8*c +: 8]); qo = bit_at(ctx_bank[c], p[3:0], c_doe[8*c +: 8]);
           end else begin
@@ -98,19 +115,23 @@ module esc_pins_env (
         end
       for (c = 0; c < 4; c = c + 1)
         if (own[c] && (dead_k[c] || rs_k[c])) begin
-          if (c[0] && und[c[1]]) qo = 1'b0; else po = 1'b0;
+          if (stay) ; else if (c[0] && und[c[1]]) qo = 1'b0; else po = 1'b0;
         end
+      if (lp && !m_on) begin po = 1'b0; qo = 1'b0; end                                // neither goes on
       // 6.6 then the line unit
-      if (bit_at(ctx_bank[lu_owner], p[3:0], lu_rel)) po = 1'b0;
+      if (bit_at(ctx_bank[lu_owner], p[3:0], lu_rel)) begin po = 1'b0; if (lp) qo = 1'b0; end
       if (bit_at(ctx_bank[lu_owner], p[3:0], lu_drv)) begin
         pv = bit_at(ctx_bank[lu_owner], p[3:0], lu_dval); po = lu_doe;
+        if (lp) begin qv = pv; qo = po; end                                           // every copy of a pair's pin
       end
       // 9.1 a pair's pin: driver k shows its copy of cycle t, driver u the one it has after E_t
       if (un) begin
         n_kval[p] = pv; n_koe[p] = po; n_uval[p] = qv; n_uoe[p] = qo;
         n_val[p] = n_dr[pin_owner[2*p + 1]] ? qv : kval[p];
         n_oe[p]  = n_dr[pin_owner[2*p + 1]] ? qo : koe[p];
-        if (&n_lv[2*pin_owner[2*p + 1] +: 2] && ((koe[p] != qo) || (koe[p] && qo && kval[p] != qv)))
+        if (lp && bit_at(ctx_bank[lu_owner], p[3:0], lu_rel)) n_oe[p] = 1'b0;         // ... and the pad with them
+        if (lp && bit_at(ctx_bank[lu_owner], p[3:0], lu_drv)) begin n_val[p] = pv; n_oe[p] = po; end
+        if (!wrt && &n_lv[2*pin_owner[2*p + 1] +: 2] && ((koe[p] != qo) || (koe[p] && qo && kval[p] != qv)))
           n_df[pin_owner[2*p + 1]] = 1'b1;                                            // 9.1 Difference flag
       end else begin
         n_kval[p] = 1'b0; n_koe[p] = 1'b0; n_uval[p] = 1'b0; n_uoe[p] = 1'b0; n_val[p] = pv; n_oe[p] = po;
@@ -144,6 +165,8 @@ module esc_pins_env (
     for (a = 0; a < 4; a = a + 1) if (c_drv[a]) assume ((c_dmask[8*a +: 8] & ~owned_by[8*a +: 8]) == 8'd0);
     assume (((lu_claimed | lu_rel | lu_drv) & ~(lu_owned ? owned_by[8*lu_owner +: 8] : 8'd0)) == 8'd0);
     if (lu_owned) assume (!(lu_owner[0] && und[lu_owner[1]]));
+    // no unit write when nobody of its pair goes on (it is killed), nor when a lone owner ends
+    if (lu_owned && (lu_pair ? !lu_on : dead_k[lu_owner] || rs_k[lu_owner])) assume (lu_rel == 8'd0 && lu_drv == 8'd0);
   end
 
   // ---------------------------------------------------------------- the claim
@@ -176,6 +199,7 @@ module esc_pins_env (
     end
   endgenerate
   always @(*) if (rst_n && run) begin
+    cover (lu_pair && drv[lu_owner[1]] && lu_claimed != 8'd0 && !live[lu_owner] && lu_drv != 8'd0);   // its lead gone, the unit goes on
     cover (drv[0] && pin_oe != 13'd0);                    // an understudy drives a pin
     cover (differ[1] && drv[1]);
     cover (und == 2'd0 && lu_drv != 8'd0 && pin_oe != 13'd0);

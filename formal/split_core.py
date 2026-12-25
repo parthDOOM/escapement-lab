@@ -64,7 +64,8 @@ ENGINES = {"faulted": "aiger rIC3 -e ic3", "R2": "aiger rIC3 -e ic3"}
 # as the isa tasks are: each of those is proved by its own task of this run, none of them with this
 # group assumed, so together they hold in every reachable state. The file adds the facts esc_core.v
 # does not assert, before endmodule in the task's copy of the core, and they are proved with the group.
-LEMMAS = {"R1": "esc_core_R1.vh"}
+# (a tag that ends a line, or a lemma-group's name)
+LEMMAS = {"R1": "esc_core_R1.vh", "book": "esc_core_book.vh"}
 LEMMA_ENGINE, LEMMA_DEPTH = "smtbmc yices", 4
 SBY = HERE / "esc_core.sby"
 OUT = HERE / "esc_core_split.sby"
@@ -186,9 +187,10 @@ def main():
     lem = {}
     for n in names:
         tag = re.search(r"//\s*(\w+)\s*$", src[tasks[n][0][0]][tasks[n][0][1] - 1])
-        if tag and tag.group(1) in LEMMAS:
-            text, added = with_lemmas(raw["esc_core.v"].decode(), tag.group(1))
-            copy = HERE / f"esc_core_split_{tag.group(1)}.v"
+        tag = n if n in LEMMAS else tag and tag.group(1)
+        if tag in LEMMAS:
+            text, added = with_lemmas(raw["esc_core.v"].decode(), tag)
+            copy = HERE / f"esc_core_split_{tag}.v"
             copy.write_text(text, encoding="utf-8", newline="\n")
             lem[n] = (copy.name, added)
             files.append(copy.name)

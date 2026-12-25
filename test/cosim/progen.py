@@ -24,7 +24,7 @@ BRANCH = ["JZ", "JNZ", "JC", "JNC", "JMP"]
 
 
 def _reg(rng: random.Random) -> str:
-    return f"r{rng.randrange(4)}"
+    return f"r{rng.randrange(6)}"
 
 
 def _mask(rng: random.Random, pins: list[int], nasty: bool = True) -> int:
@@ -73,7 +73,7 @@ def _mon_op(rng: random.Random, nasty: bool) -> list[str]:
     change), limits near the intervals random programs make, or garbage; GETM with each
     selector (and one past them; 3 and 4 read the line unit for its owner only)."""
     if rng.random() < 0.6:
-        ra, rb = rng.sample(["r0", "r1", "r2", "r3"], 2)
+        ra, rb = rng.sample(["r0", "r1", "r2", "r3", "r4", "r5"], 2)
         if nasty and rng.random() < 0.2:
             a, b = rng.randrange(1 << 32), rng.randrange(1 << 32)
         else:

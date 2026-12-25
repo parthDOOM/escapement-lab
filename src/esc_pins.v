@@ -87,13 +87,18 @@ module esc_pins (
     // the line unit: its owner's inputs, and its pin writes (logical pins of bank lu_bank)
     input  wire        lu_owned,
     input  wire        lu_bank,
-    input  wire [3:0]  lu_sel,           // its owner, one-hot
+    input  wire [3:0]  lu_sel,           // its owner, one-hot, or both contexts of a pair (9.1)
+    input  wire        lu_pair,          // its owner's pair has an understudy, whose inputs it sees
+    input  wire        lu_on,            // ... and one of the two goes on after this edge
+    input  wire [7:0]  lu_claim_u,       // the claimed pins during the cycle before
+    input  wire [1:0]  lu_unlike,        // the contexts of pair p asked the unit for different things
     output wire [7:0]  lu_view, lu_view_h,
     input  wire [7:0]  lu_claimed, lu_rel, lu_drv, lu_dval,
     input  wire        lu_doe,
     // understudies
     input  wire [1:0]  differ_clr,
     output wire [1:0]  drv,              // pair p: 1 when u drives
+    output wire [1:0]  drv_n,            // ... after this edge
     output wire [3:0]  live,             // not stopped nor faulted since its start
     output wire [1:0]  differ,
     // the pin registers, and each context's own copy of its pins
@@ -126,8 +131,10 @@ module esc_pins (
   // only while it has one.
   wire [12:0] h2, h3;
   esc_greg #(26) g_hsmp (.clk(clk), .rst_n(rst_n), .en(lu_owned), .d({pin_h, h2}), .q({h2, h3}));
-  assign lu_view   = to_logical(lu_bank, psync);
-  assign lu_view_h = to_logical(lu_bank, h3);
+  wire [12:0] h4;                        // ... a cycle older, for the unit of a pair with an understudy
+  esc_greg #(13) g_h4 (.clk(clk), .rst_n(rst_n), .en(lu_pair), .d(h3), .q(h4));
+  assign lu_view   = to_logical(lu_bank, lu_pair ? s3 : psync);
+  assign lu_view_h = to_logical(lu_bank, lu_pair ? h4 : h3);
 
   // ------------------------------------------------------------------ ownership and views
   genvar k, p;
@@ -144,7 +151,6 @@ module esc_pins (
 
   // ------------------------------------------------------------------ who drives a pair
   wire [3:0] live_n = rs_k | (live & ~dead_k);
-  wire [1:0] drv_n;
   generate
     for (p = 0; p < 2; p = p + 1) begin : g_drv
       wire [1:0] l = live_n[2*p +: 2];
@@ -162,10 +168,13 @@ module esc_pins (
   wire [51:0] off;                       // the pins context k releases
   generate
     for (k = 0; k < 4; k = k + 1) begin : g_phys
-      assign d_mask[13*k +: 13] = to_phys(ctx_bank[k], c_dmask[8*k +: 8] & ~(lu_sel[k] ? lu_claimed : 8'd0));
+      assign d_mask[13*k +: 13] = to_phys(ctx_bank[k], c_dmask[8*k +: 8]
+                                          & ~(lu_sel[k] ? lu_claimed | (is_u[k] ? lu_claim_u : 8'd0) : 8'd0));
       assign d_val[13*k +: 13]  = to_phys(ctx_bank[k], c_dval[8*k +: 8]);
       assign d_oe[13*k +: 13]   = to_phys(ctx_bank[k], c_doe[8*k +: 8]);
-      assign off[13*k +: 13]    = pown[13*k +: 13] & {13{dead_k[k] | rs_k[k]}};
+      // (the pins the unit drives for a pair stay as they are while one of the two goes on)
+      assign off[13*k +: 13]    = pown[13*k +: 13] & {13{dead_k[k] | rs_k[k] | (lu_pair & ~lu_on & lu_sel[k])}}
+                                & ~(lu_pair & lu_on & lu_sel[k] ? to_phys(lu_bank, lu_claimed) : 13'd0);
     end
   endgenerate
   function [12:0] offs(input [51:0] o, input [3:0] s);     // the releases of the contexts in s
@@ -174,21 +183,25 @@ module esc_pins (
   endfunction
 
   // every context but the understudies: the pin registers, or k's copy where a pair shares pins
-  wire [12:0] m_val, m_oe, un_val, un_oe;
+  wire [12:0] m_val, m_oe, uc_val, uc_oe;
   esc_pin_copy u_main (.val((pin_val & ~shared) | k_val), .oe((pin_oe & ~shared) | k_oe),
       .drive(c_drv & ~is_u), .d_mask(d_mask), .d_val(d_val), .d_oe(d_oe),
       .release_m(offs(off, ~is_u) | to_phys(lu_bank, lu_rel)), .val_n(m_val), .oe_n(m_oe));
-  wire [12:0] lm    = to_phys(lu_bank, lu_drv);
-  wire [12:0] val_n = (m_val & ~lm) | (to_phys(lu_bank, lu_dval) & lm);
+  wire [12:0] lm    = to_phys(lu_bank, lu_drv), lv = to_phys(lu_bank, lu_dval);
+  // the unit of a pair writes every copy of its pins at once
+  wire [12:0] ul    = lm & {13{lu_pair}}, ur = to_phys(lu_bank, lu_rel) & {13{lu_pair}};
+  wire [12:0] val_n = (m_val & ~lm) | (lv & lm);
   wire [12:0] oe_n  = lu_doe ? (m_oe | lm) : (m_oe & ~lm);
-  // the understudies (none owns the line unit)
+  // the understudies
   esc_pin_copy u_under (.val(u_val), .oe(u_oe), .drive(c_drv & is_u),
-      .d_mask(d_mask), .d_val(d_val), .d_oe(d_oe), .release_m(offs(off, is_u)), .val_n(un_val), .oe_n(un_oe));
+      .d_mask(d_mask), .d_val(d_val), .d_oe(d_oe), .release_m(offs(off, is_u) | ur), .val_n(uc_val), .oe_n(uc_oe));
+  wire [12:0] un_val = (uc_val & ~ul) | (lv & ul), un_oe = lu_doe ? (uc_oe | ul) : (uc_oe & ~ul);
 
   // the pin registers: a shared pin takes its driver's copy, u's new one or k's of a tick ago
   wire [12:0] by_u   = (pair1 & {13{drv_n[1]}}) | (pair0 & {13{drv_n[0]}});
-  wire [12:0] pval_n = (val_n & ~shared) | (un_val & by_u) | (k_val & ~by_u);
-  wire [12:0] poe_n  = (oe_n & ~shared) | (un_oe & by_u) | (k_oe & ~by_u);
+  wire [12:0] pval_n = (((val_n & ~shared) | (un_val & by_u) | (k_val & ~by_u)) & ~ul) | (lv & ul);
+  wire [12:0] pp_oe  = ((oe_n & ~shared) | (un_oe & by_u) | (k_oe & ~by_u)) & ~ur;
+  wire [12:0] poe_n  = lu_doe ? (pp_oe | ul) : (pp_oe & ~ul);
   // clocked at the edges that can change them: a start, a stop, and in a run whatever acts on a pin
   // (with an understudy every edge, since a pin then follows its driver's copy)
   wire pin_mv = start | stop | (run & ((|c_drv) | (|dead_k) | (|rs_k) | (|lu_rel) | (|lu_drv) | (|und)));
@@ -202,8 +215,10 @@ module esc_pins (
 
   // ------------------------------------------------------------------ the understudies' registers
   // Clocked only while the image has an understudy, and at a start. Without one nothing reads them.
-  wire [12:0] unlike = (k_oe ^ un_oe) | (k_oe & un_oe & (k_val ^ un_val));
-  wire [1:0]  dif_n  = {(&live_n[3:2]) & (|(unlike & pair1)), (&live_n[1:0]) & (|(unlike & pair0))};
+  // (a pin the unit writes at this edge is the same in both copies after it)
+  wire [12:0] unlike = ((k_oe ^ un_oe) | (k_oe & un_oe & (k_val ^ un_val))) & ~(ul | ur);
+  wire [1:0]  dif_n  = {(&live_n[3:2]) & ((|(unlike & pair1)) | lu_unlike[1]),
+                        (&live_n[1:0]) & ((|(unlike & pair0)) | lu_unlike[0])};
   reg  [59:0] und_d;
   always @*
     if (start)     und_d = {52'd0, 2'd0, ctx_enable, 2'd0};
@@ -253,6 +268,8 @@ module esc_pins (
   always @(*) if (rst_n) begin
     // a stopped chip drives nothing (proved with the units in place: esc_core.sby, group faulted)
     if (!run) gate_idle: assume ((f_ko | f_uo) == 13'd0);
+    // (esc_lpair is cut free here; as built, both are and-ed with und)
+    gate_pair: assume ((lu_unlike & ~und) == 2'd0 && (!lu_pair || und != 2'd0));
     gate_out: assert ({pin_val, pin_oe} == {f_pv, f_po});
     gate_pins: assert ({k_val, k_oe, u_val, u_oe, drv, differ} == {f_kv, f_ko, f_uv, f_uo, f_drv, f_dif});
     if (run && und != 0) gate_s3: assert (s3 == f_s3);

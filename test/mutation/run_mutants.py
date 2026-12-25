@@ -124,8 +124,8 @@ MUTANTS = {
     "st_rptr_hidden": ("esc_core.v", "5'd20: dbg_rdata = {24'd0, cap_rptr};",
                        "5'd20: dbg_rdata = 32'd0;", "sel 20 does not show rptr"),
     # ---- D-29 clock-gated banks: an enable that misses one condition holds a stale value
-    "cg_r0_no_ldt": ("esc_ctx.v", "en_r0 = st | (upd & ((rdw & (w_rd_idx == 2'd0)) | ldk0));",
-                     "en_r0 = st | (upd & ((rdw & (w_rd_idx == 2'd0))));",
+    "cg_r0_no_ldt": ("esc_ctx.v", "en_r0 = st | (upd & ((rdw & (w_rd_idx == 3'd0)) | ldk0));",
+                     "en_r0 = st | (upd & ((rdw & (w_rd_idx == 3'd0))));",
                      "r0 bank not clocked by a deferred LDT write"),
     "cg_tmr_no_start": ("esc_ctx.v", "en_tmr = st | (upd & cm_ok & w_tmr_we);",
                         "en_tmr = upd & cm_ok & w_tmr_we;", "START does not clear tmr"),

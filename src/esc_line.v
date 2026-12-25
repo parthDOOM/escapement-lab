@@ -46,6 +46,8 @@ module esc_line (
     input  wire        line_ret,       // the owner's LINE entry retires at this edge
     input  wire        halt_done,      // the owner's HALT completes at this edge
     input  wire        kill,           // the owner faults, or stop, at this edge: as OFF
+    input  wire        pair,           // the owner's pair has an understudy: its cycle is the next one (9.1)
+    input  wire        acc_q,          // ... and the port was booked for this cycle in the one before
     input  wire [31:0] rdata,          // tape data of the unit's read in the previous cycle
     // state during this cycle
     output reg         owned,
@@ -62,6 +64,7 @@ module esc_line (
     output wire [31:0] status,
     input  wire [1:0]  aux_sel,        // GETM's read chain: 0x aux_in (the monitor's word),
     input  wire [31:0] aux_in,         //   2 the whole bit count, 3 the CRC register: one word
+    output wire [45:0] raw_o,          // {count, CRC register}
     output wire [31:0] aux_o,          //   to the core's write-back mux for every GETM
     output wire        e_ld,           // e (the end tick, = now) is taken at this edge; the
                                        //   core keeps it beside now (32 bits fewer each way)
@@ -71,6 +74,7 @@ module esc_line (
     output wire        send_rd,        // a SEND with operand op_v reads stream word 0
     // a scheduled tape access in this cycle (the commit-cycle reads of SEND, CRC and
     // CONFIG use the committing instruction's address, R[rs][7:0])
+    output wire        port_nx,        // booked for the next cycle (used for a pair only)
     output wire        port,
     output wire        port_we,
     output wire [7:0]  port_addr,
@@ -80,10 +84,8 @@ module esc_line (
     output reg  [7:0]  drv_m,          // val <= drv_val, oe <= drv_oe
     output reg  [7:0]  drv_val,
     output reg         drv_oe
-`ifdef ESC_NI
-    , output wire [11:0] f_el           // formal only (esc_ni_ind.sby): the tick counter
-`elsif ESC_TAPE_CHECK
-    , output wire [11:0] f_el           // formal only (esc_core.sby tape, Y1-Y9): the same
+`ifdef FORMAL
+    , output wire [11:0] f_el           // formal only: the tick counter (esc_core.sby, esc_ni_ind.sby)
 `endif
 `ifdef ESC_ISA_CHECK
     , output wire [45:0] f_aux          // verification only (esc_isa_check.v): {crc, count}
@@ -111,9 +113,7 @@ module esc_line (
   reg  [2:0]  job, cause;
   reg  [13:0] count;                       // 14 bits (8,192 = a full long buffer)
   reg  [11:0] el;                          // tick counter (see header)
-`ifdef ESC_NI
-  assign f_el = el;
-`elsif ESC_TAPE_CHECK
+`ifdef FORMAL
   assign f_el = el;
 `endif
   reg  [8:0]  acc;                         // alpha + P_frac of the current bit; [8] = carry
@@ -218,9 +218,11 @@ module esc_line (
   assign status  = {busy, job, cause, count[8:0], crc[31:16]};
   // A long receive counts to 8,192 bits and CRC-32 needs all 32 bits; the status word
   // has room for neither, so the owner reads them whole with GETM 3 and 4
+  assign raw_o = {count, crc};
   assign aux_o = !aux_sel[1] ? aux_in : aux_sel[0] ? crc : {18'd0, count};
 
-  wire own_cyc = owned & (now[1:0] == owner - 2'd1);     // the owner's commit cycles
+  wire own_k   = owned & (now[1:0] == owner - 2'd1);     // the owner's commit cycles
+  wire own_cyc = pair ? acc_q : own_k;                   // ... or its understudy's, one later
   wire x   = c_diff ? view[c_d] : view[c_r];             // line level
   wire se0 = c_diff & ~view[c_d] & ~view[c_n];
   wire anyop = op_send | op_off | op_recv | op_crc | op_cfg;
@@ -444,6 +446,9 @@ module esc_line (
   // ------------------------------------------------------------------ tape port
   assign port       = cfg_rd | crc_rd | tx_rd | rx_wr;
   assign port_we    = rx_wr;
+  assign port_nx    = (cfg_on & ((el == 12'd2) | (el == 12'd6) | (w2[25] & ((el == 12'd10) | (el == 12'd14)))))
+                    | (crc_on & (el[4:0] == 5'd30) & (el[7:0] + 8'd2 < nbits))
+                    | (((mode == TX) | rx_on) & req & own_k);
   // CONFIG words 1..4 at el = 3, 7, 11, 15; a TX read: the word of pos, or with ext the one
   // after it (requested mid-word, while pos is still in the current word)
   wire [7:0] off    = cfg_on ? {6'd0, el[3:2]} + 8'd1 : crc_on ? {5'd0, el_inc[7:5]}
@@ -548,6 +553,11 @@ module esc_line (
     end
   end
 `ifdef ESC_LINE_CHECK
+  // cycles from this one to the unit's next tape cycle: the owner's slot, or for a pair the one after a slot of
+  // the lead's in which the access was booked
+  wire [2:0] f_wait = pair ? (acc_q ? 3'd0 : {1'b0, owner - 2'd1 - now[1:0]} + 3'd1) : {1'b0, owner - 2'd1 - now[1:0]};
+  always @(*) if (rst_n && pair && port) booked: assert (acc_q);
+  always @(*) if (rst_n && acc_q && mode != IDLE) book_slot: assert (pair && (now[0] == owner[0]));
   // The registered values and the lemmas they need are proved by k-induction in
   // formal/esc_line.sby (esc_line_env.v), from the input rules esc_core proves (its
   // LI assertions); esc_core's proofs leave them out (D-44).
@@ -827,7 +837,7 @@ module esc_line (
   // cycle, within 4 cycles, so before the next boundary: P >= 8 without cells)
   always @(*) if (rst_n && mode == TX && req && !reqn)
     assert (!c_ext && es_c == 3'd2 && pos[4:0] == 5'd0
-            && {1'b0, el} + {11'd0, owner - 2'd1 - now[1:0]} <= 13'd4);
+            && {1'b0, el} + {10'd0, f_wait} <= (pair ? 13'd5 : 13'd4));
   always @(*) if (rst_n && (mode == PEND || mode == TX || mode == ARM || mode == RX)) assert (conf);
   // (el is 12 bits: with P = 4095 the extra tick has el = 0)
   always @(*) if (rst_n && mode == TX)
@@ -1090,8 +1100,8 @@ module esc_line (
     // (on a peer's clock bits may come faster, at most one a cycle, and the request waits at most
     // three cycles for the owner's slot, so the word is in long before position 31)
     if (req && reqn) assert (mode == TX && g_ext && es_c == 3'd2 && pos[4:0] >= 5'd16
-        && pos[4:0] <= (f_txs ? 5'd19 - {3'd0, owner - 2'd1 - now[1:0]} : 5'd16));
-    if (g_rdq && ldn) assert (mode == TX && es_c == 3'd2 && pos[4:0] >= 5'd16 && pos[4:0] <= (f_txs ? 5'd20 : 5'd17));
+        && pos[4:0] <= (f_txs ? 5'd19 + {4'd0, pair} - {2'd0, f_wait} : 5'd16 + {4'd0, pair}));
+    if (g_rdq && ldn) assert (mode == TX && es_c == 3'd2 && pos[4:0] >= 5'd16 && pos[4:0] <= (f_txs ? 5'd20 : 5'd17) + {4'd0, pair});
     if (mode == TX && g_ext && es_c == 3'd2 && pos[4:0] >= 5'd16 && {1'b0, pos[12:5], 5'd0} + 14'd32 < {1'b0, g_nb})
       assert (g_nxtv || (g_rdq && ldn) || (req && reqn));
     if (g_bufv) assert (buf_q == g_buf);
@@ -1262,7 +1272,7 @@ module esc_line (
       .clk(clk), .rst(~rst_n | start), .abort(kill | op_off), .recv(op_recv),
       .v({2'd0, op_v}), .start(j_t0), .other_job(op_send | op_crc | op_cfg),
       .w0(g_W0), .w1(w1), .w2({6'd0, w2}), .w3({3'd0, w3}), .w4({6'd0, w4}),
-      .oslot(owned & (now[1:0] == owner + 2'd3)),
+      .oslot(pair ? (now[1:0] == owner) & f_jp : owned & (now[1:0] == owner + 2'd3)),
       .smp(h_smp), .early(h_e1 & (h_rxs == 2'd1)), .b(h_b), .se0(h_se0),
       .end_se0(h_raw_se0), .eop_j(h_raw_x & ~view[g_n]),
       .wr(j_wr), .waddr(j_waddr), .wdata(j_wdata),
@@ -1273,6 +1283,10 @@ module esc_line (
       .fin_a(j_fin_a), .noted(j_noted), .sw(j_sw), .swc(j_swc), .tk(j_tk), .el(j_el),
       .ra(j_ra), .rlim(j_rlim), .e_edge(j_eedge),
       .store_ev(j_store), .viol_ev(j_viol), .lmax(j_lmax));
+  // (9.1: a pair's word goes in its understudy's first cycle after a lead's in which it waited)
+  reg         f_jp;
+  always @(posedge clk or negedge rst_n) if (!rst_n) f_jp <= 1'b0; else f_jp <= ~start & (j_pend | j_fin);
+  always @(*) if (rst_n && pair && now[1:0] == owner && (j_pend || j_fin)) assert (acc_q == f_jp);
   wire        j_strobed = (h_rxs == 2'd1) | (h_rxs == 2'd2);
   always @(*) if (rst_n && !start) begin
     // T4: the bits destuffing drops and the violations it finds, and the sync hunt
@@ -1319,7 +1333,7 @@ module esc_line (
     if (j_pend) assert (nxt_q == j_pend_w && cmd[7:0] + wa_q == j_pend_a);
     // a handed-over word is written within 4 cycles (at the owner's next commit cycle), and
     // a bit takes a cycle at least, so at most 3 bits follow it, fewer the later the cycle
-    if (j_pend) assert (count[13:5] != 9'd0 && {1'b0, count[4:0]} + {4'd0, owner + 2'd3 - now[1:0]} <= 6'd3);
+    if (j_pend) assert (count[13:5] != 9'd0 && {1'b0, count[4:0]} + {3'd0, f_wait} <= (pair ? 6'd4 : 6'd3));
     if (j_fin && !j_pend) assert (req && nxt_q == j_fin_w && cmd[7:0] + wa_q == j_fin_a);
     if (j_fin && j_pend) assert (buf_q == j_fin_w && cmd[7:0] + wa_q + 8'd1 == j_fin_a);
     if (mode == ARM || j_rx) assert (j_ra == cmd[7:0] && j_rlim == cmd[12:8]);
@@ -1405,7 +1419,9 @@ module esc_line (
   // pair mode owner ^ 2 - 1, the same parity) and during cycle c+1+k it has el = k, so
   // it completes at E_(c+9) (or E_(c+17)), of the other parity, never at one of the owner's
   // commit edges (the lemma for esc_core's P8 clause).
-  always @(*) if (rst_n && mode == CFG) assert ((now[0] ^ el[0]) == owner[0]);  // lemma-group: commit
+  // (a pair's CONFIG starts in its understudy's cycle, so the phase is the other one)
+  always @(*) if (rst_n && mode == CFG) assert ((now[0] ^ el[0]) == owner[0] ^ pair);  // lemma-group: commit
+  always @(*) if (rst_n && mode == CRCM) assert ((now[0] ^ el[0]) == owner[0] ^ pair);  // lemma-group: commit
   // D-40, W0's latch contract: the buffer does not change at the edge W0 is written
   reg f_pv = 1'b0;
   always @(posedge clk) f_pv <= 1'b1;
@@ -1429,4 +1445,125 @@ module esc_line (
 `endif
 endmodule
 
+/* verilator lint_off DECLFILENAME */
+// The line unit of a pair with an understudy (docs/11 9.1). The unit runs on the understudy's tick, so
+// both contexts ask the same of it at the same edge: the understudy as it commits, the lead through a
+// register one edge later. At each edge the unit takes the requests of the context that drives after it,
+// so the end of one context changes nothing on the wire. For the understudy, which must see what the lead
+// saw a tick before, the state that can change in between is kept from the lead's commit cycle.
+// Power: the requests' registers are clocked when the lead asks something and once after, the kept state
+// only in the lead's commit cycles while the unit is busy, and nothing here without an understudy.
+module esc_lpair (
+    input  wire        clk, rst_n,
+    input  wire        rst,            // the unit is reset at this edge
+    input  wire [1:0]  und,            // pair p has an understudy
+    input  wire [1:0]  drv_n, drv_s,   // u drives pair p after this edge; ... unless a context ends at it
+    input  wire [1:0]  surv,           // a context of pair p goes on after this edge
+    input  wire        halt,           // the run starts or stops at this edge
+    // this cycle's commit
+    input  wire [1:0]  cctx,
+    input  wire [4:0]  ops_c,          // {CONFIG, CRC, RECV, OFF, SEND}
+    input  wire [29:0] opv_c,
+    input  wire        rd_c,           // it reads the tape
+    input  wire        halt_c,         // a HALT completes
+    input  wire [3:0]  lret,           // a LINE entry of context k retires
+    // the unit
+    input  wire        owned,
+    input  wire [1:0]  owner,          // of a pair: its lead
+    input  wire [3:0]  sel,
+    input  wire        busy, engaged, cxl, conf,
+    input  wire [7:0]  claimed,
+    input  wire [5:0]  jc,             // {last job, cause}
+    input  wire [31:0] crc,
+    input  wire [13:0] count,
+    input  wire        port_nx,        // of a pair: the unit uses the tape port in the next cycle
+    input  wire        srd,            // a SEND of opv reads a word
+    output wire        pair,           // the owner's pair has an understudy
+    output wire [3:0]  mine,           // the contexts that own the unit
+    // what the unit is asked at this edge
+    output wire [4:0]  ops,
+    output wire [29:0] opv,
+    output wire [1:0]  op_ctx,
+    output wire        line_ret, halt_done,
+    output wire        rd,             // ... and the word it reads for it
+    output wire        ev_op,          // a request of a lead is in the register
+    output wire        ev_wait,        // ... and its pair's lead drives: the tape port is its
+    output wire        ev_use,         // ... the unit takes it at this edge
+    // the unit as the understudy sees it
+    output wire        acc_q,          // the unit has the port in this cycle
+    output wire        busy_u, engaged_u, cxl_u,
+    output wire        conf_u,
+    output wire [7:0]  claimed_u,
+    output wire [31:0] status_u, crc_u,
+    output wire [13:0] count_u,
+    output wire [1:0]  unlike          // the two contexts of pair p asked different things
+);
+  assign pair = owned & und[owner[1]];
+  wire   w    = owner[1];
+  assign mine = sel | (pair ? {sel[2], 1'b0, sel[0], 1'b0} : 4'd0);
+
+  // the lead's requests, a tick later
+  wire        k_c  = und[cctx[1]] & ~cctx[0];              // a lead's commit
+  wire        u_c  = und[cctx[1]] & cctx[0];               // an understudy's
+  wire [4:0]  ev_ops;
+  wire [29:0] ev_v;
+  wire        ev_hlt, ev_p, ev_ret;
+  wire [4:0]  k_ops = ops_c & {5{k_c}};
+  wire        k_hlt = halt_c & k_c;
+  wire        k_ret = pair & lret[{w, 1'b0}];
+  wire        k_any = (|k_ops) | k_hlt | k_ret;
+  esc_greg #(8) g_ev (.clk(clk), .rst_n(rst_n), .en(k_any | (|ev_ops) | ev_hlt | ev_ret),
+                      .d({k_ops, k_hlt, k_ret, cctx[1]}), .q({ev_ops, ev_hlt, ev_ret, ev_p}));
+  esc_greg #(30) g_ev_v (.clk(clk), .rst_n(rst_n), .en(|k_ops), .d(opv_c), .q(ev_v));
+
+  assign ev_op   = |ev_ops;
+  assign ev_wait = ev_op & ~drv_s[ev_p];
+  wire   ev_sel  = ev_op & ~drv_n[ev_p];
+  assign ev_use  = ev_sel & surv[ev_p] & ~halt;
+  wire   c_use   = ~ev_sel & (~und[cctx[1]] | (u_c & drv_n[cctx[1]]));
+  assign ops     = ev_use ? ev_ops : (ops_c & {5{c_use}});
+  assign opv     = ev_sel ? ev_v : opv_c;
+  assign op_ctx  = ev_sel ? {ev_p, 1'b0} : {cctx[1], cctx[0] & ~und[cctx[1]]};
+  assign rd      = ev_use ? (ev_ops[4] | (ev_ops[3] & (ev_v[15:8] != 8'd0)) | (ev_ops[0] & srd)) : (rd_c & c_use);
+  assign line_ret  = pair ? (drv_n[w] ? lret[{w, 1'b1}] : ev_ret) : (|(lret & sel));
+  assign halt_done = pair ? (drv_n[w] ? (halt_c & (cctx == {w, 1'b1})) : (ev_hlt & (ev_p == w)))
+                          : (halt_c & sel[cctx]);
+
+  // the difference flag: the understudy asks the same as the lead did a tick before
+  genvar p;
+  generate
+    for (p = 0; p < 2; p = p + 1) begin : g_p
+      wire       e = ev_p == p[0];
+      wire [4:0] ku = ops_c & {5{u_c & (cctx[1] == p[0])}};
+      assign unlike[p] = und[p] & (((ev_ops & {5{e}}) != ku) | ((|ku) & (ev_v != opv_c))
+                                   | ((ev_hlt & e) != (halt_c & u_c & (cctx[1] == p[0])))
+                                   | ((pair & (w == p[0])) & (ev_ret != lret[2*p + 1])));
+    end
+  endgenerate
+
+  // the unit during the cycle before, for the understudy. While it is idle only a request changes
+  // it, and those come at the edges of the understudy's commit cycles.
+  reg         acc;
+  wire [2:0]  b_q;
+  wire [51:0] s_q;
+  wire        kc   = pair & (cctx == owner);
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) acc <= 1'b0;
+    else        acc <= pair & port_nx & ~rst & ~halt;      // (nothing is used, nor held, after a stop)
+  assign acc_q = acc;
+  esc_greg #(3)  g_b (.clk(clk), .rst_n(rst_n), .en(rst | (kc & ({busy, engaged, cxl} != b_q))),
+                      .d(rst ? 3'd0 : {busy, engaged, cxl}), .q(b_q));
+  esc_greg #(52) g_s (.clk(clk), .rst_n(rst_n), .en(kc & busy), .d({jc, count, crc}), .q(s_q));
+  esc_greg #(9)  g_c (.clk(clk), .rst_n(rst_n), .en(rst | (pair & ({conf, claimed} != {conf_u, claimed_u}))),
+                      .d(rst ? 9'd0 : {conf, claimed}), .q({conf_u, claimed_u}));
+  assign {busy_u, engaged_u, cxl_u} = b_q;
+  assign crc_u    = busy_u ? s_q[31:0] : crc;
+  assign count_u  = busy_u ? s_q[45:32] : count;
+  assign status_u = {busy_u, busy_u ? s_q[51:46] : jc, count_u[8:0], crc_u[31:16]};
+`ifdef FORMAL
+  // a lead's request waits in the register during its understudy's commit cycle, and only then
+  always @(*) if (rst_n && (ev_op | ev_hlt)) ev_slot: assert (und[ev_p] && cctx == {ev_p, 1'b1});  // lemma-group: book
+`endif
+endmodule
+/* verilator lint_on DECLFILENAME */
 `default_nettype wire

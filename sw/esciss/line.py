@@ -244,6 +244,7 @@ class PinWrite:
 @dataclass
 class LineUnit:
     owner: Optional[int] = None
+    lag: int = 0                 # 1 for a pair with an understudy: an access is booked a tick ahead (§9.1)
     cap_ends: int = 0            # silence ends at el's cap (coverage only)
     configured: bool = False
     cfg: Cfg = field(default_factory=Cfg)
@@ -346,7 +347,8 @@ class LineUnit:
             m, rem = divmod(t - self.crc_c, 32)
             return rem == 0 and m >= 1 and 32 * m < self.crc_nb
         if self.mode in (TX, RX):
-            return owner_cycle(t, self.owner) and self.req is not None and t >= self.req.earliest
+            return (owner_cycle(t, self.owner) and self.req is not None
+                    and t >= self.req.earliest + self.lag)
         return False
 
     def _cfg_ext(self) -> bool:
@@ -762,7 +764,7 @@ class LineUnit:
             self.mon_at = None
             if ((sync >> c.r) & 1) != self.mon_L:
                 self.tx_abort = True
-        if self.req is not None and owner_cycle(t, self.owner) and t >= self.req.earliest:
+        if self.req is not None and owner_cycle(t, self.owner) and t >= self.req.earliest + self.lag:
             if self.req.nxt:
                 self.nxt = tape[self.req.addr]
             else:
@@ -818,7 +820,7 @@ class LineUnit:
         rx_view = self._receive_view(sync)
         tw: Optional[tuple[int, int]] = None
         used = False
-        if self.req is not None and owner_cycle(t, self.owner) and t >= self.req.earliest:
+        if self.req is not None and owner_cycle(t, self.owner) and t >= self.req.earliest + self.lag:
             tw, used = (self.req.addr, self.req.data), True   # the handed-over word
             self.req = None
             if self.req2 is not None:            # v3.4: then the part word, in the next slot

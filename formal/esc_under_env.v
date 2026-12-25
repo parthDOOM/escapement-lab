@@ -35,7 +35,7 @@ module esc_under_env (
     input wire         tape_host_we, tape_ack,
     input wire [7:0]   tape_ack_v
 );
-  localparam integer GR = 128, CW = 609 + GR;  // a context's flip-flops: its general registers, all of them
+  localparam integer GR = 192, CW = 609 + GR;  // a context's flip-flops: its general registers, all of them
   (* anyconst *) reg         p;                    // the pair
   (* anyconst *) reg [3:0]   ctx_enable, ctx_bank, ctx_pair, ctx_span;
   (* anyconst *) reg [31:0]  entry_pcs;
@@ -58,7 +58,7 @@ module esc_under_env (
   wire [25:0]   pins;
   wire [1:0]    f_fq;
   wire [4*CW-1:0] ca;
-  wire [346:0]  fc;
+  wire [347:0]  fc;
   wire [32:0]   lu;
   wire [144:0]  pk;
   wire [78:0]   fu;
@@ -71,7 +71,7 @@ module esc_under_env (
       .running(), .ctx_state(), .irq_pending(), .fault_valid(), .irq_clear(irq_clear),
       .mbx_rx_push(push), .mbx_rx_data(pdata), .mbx_rx_full(rx_full), .mbx_tx_pop(pop), .mbx_tx_data(),
       .mbx_tx_empty(tx_empty), .dbg_commit_valid(), .dbg_commit_ctx(), .dbg_commit_pc(), .dbg_commit_insn(),
-      .dbg_commit_outcome(), .dbg_post_r0(), .dbg_post_r1(), .dbg_post_r2(), .dbg_post_r3(), .dbg_post_sh(),
+      .dbg_commit_outcome(), .dbg_post_r0(), .dbg_post_r1(), .dbg_post_r2(), .dbg_post_r3(), .dbg_post_r4(), .dbg_post_r5(), .dbg_post_sh(),
       .dbg_post_lc(), .dbg_post_tmr(), .dbg_post_z(), .dbg_post_c(), .dbg_post_pc(),
       .dbg_sel_ctx(dbg_sel_ctx), .dbg_sel(dbg_sel), .dbg_rdata(),
       .tape_addr(), .tape_re(), .tape_we(), .tape_wdata(), .tape_rdata(tape_rdata), .tape_busy(),
@@ -85,7 +85,7 @@ module esc_under_env (
   wire [31:0] q_ld;
   wire [3:0] rs_pend;
   wire [3:0] q_ldk;
-  wire [1:0] ld_rd;
+  wire [2:0] ld_rd;
   wire [1:0] ld_ctx;
   wire ld_v;
   wire [15:0] lead16;
@@ -131,7 +131,7 @@ module esc_under_env (
   reg [31:0] d_q_ld;
   reg [3:0] d_rs_pend;
   reg [3:0] d_q_ldk;
-  reg [1:0] d_ld_rd;
+  reg [2:0] d_ld_rd;
   reg [1:0] d_ld_ctx;
   reg  d_ld_v;
   reg [15:0] d_lead16;

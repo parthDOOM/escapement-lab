@@ -32,7 +32,7 @@ module esc_ctx_env (
     input wire        fault,
     input wire        w_rd_we, w_z_we, w_z, w_c_we, w_c, w_sh_we, w_lc_we, w_tmr_we, w_lr_we,
     input wire        w_halt, w_irq, w_geti, w_push, w_rx_pop, w_tx_push,
-    input wire [1:0]  w_rd_idx,
+    input wire [2:0]  w_rd_idx,
     input wire [31:0] w_rd_data, w_sh, w_tmr, w_tx_data,
     input wire [15:0] w_lc, w_lead16,
     input wire [8:0]  w_pc, w_lr,       // 9 bits (3.1)
@@ -41,7 +41,7 @@ module esc_ctx_env (
     input wire        h_rx_push, h_tx_pop, h_irq_clear,
     input wire [31:0] h_rx_data,
     input wire        ld_we,
-    input wire [1:0]  ld_idx,
+    input wire [2:0]  ld_idx,
     input wire [31:0] ld_data,
     input wire [7:0]  owned
 );
@@ -86,7 +86,7 @@ module esc_ctx_env (
       .ld_we(ld_we), .ld_idx(ld_idx), .ld_data(ld_data),
       // the latch banks' write data (D-40) is used only by the standard-cell build
       .q_wr(32'd0), .q_tmr(32'd0), .q_entry(58'd0), .q_ld(32'd0), .q_ld_we(1'b0),
-      .o_r0(), .o_r1(), .o_r2(), .o_r3(), .o_sh(), .o_lc(), .o_tmr(), .o_pc(), .o_lr(),
+      .o_r0(), .o_r1(), .o_r2(), .o_r3(), .o_r4(), .o_r5(), .rd_a(3'd0), .rd_b(3'd0), .rd_d(3'd0), .o_opa(), .o_opb(), .o_opd(), .o_sh(), .o_lc(), .o_tmr(), .o_pc(), .o_lr(),
       .o_z(), .o_c(), .o_state(st), .o_ish(), .o_cnt(cnt), .o_cnt_after(cnt_after),
       .o_tail_dl(tail_dl), .o_late(late),
       .o_min_lead(), .o_max_occ(), .o_wait_full(), .o_irq_p(), .o_irq_code(),

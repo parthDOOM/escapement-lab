@@ -17,11 +17,13 @@ ADMIT_SUB = dict(ISA.admit_subcodes)        # MASK 1, OWNER 2, PAST 3, ORDER 4, 
 EVENT_KIND = dict(ISA.event_kinds)          # LINE 0, DRIVE 1, SAMPLE 3
 
 
-def _reserved_mask(fields: dict[str, tuple[int, int]]) -> int:
+def _reserved_mask(fields: dict[str, tuple[int, ...]]) -> int:
     """Payload bits [23:0] not named by the format (isa.yaml header: must be zero)."""
     used = 0
-    for msb, lsb in fields.values():
+    for msb, lsb, *high in fields.values():
         used |= ((1 << (msb - lsb + 1)) - 1) << lsb
+        for b in high:
+            used |= 1 << b
     return 0x00FFFFFF & ~used
 
 
@@ -36,12 +38,18 @@ class Decoded:
 
 def decode(word: int) -> Decoded | None:
     """Return the decoded instruction, or None if ILLEGAL (§7: unlisted opcode or a
-    nonzero reserved bit)."""
+    nonzero reserved bit, or a register that does not exist: 6 or 7)."""
     word &= 0xFFFFFFFF
     op = (word >> 24) & 0xFF
     opc = ISA.by_op.get(op)
     if opc is None or (word & _RESERVED[op]):
         return None
-    fields = {name: (word >> lsb) & ((1 << (msb - lsb + 1)) - 1)
-              for name, (msb, lsb) in opc.fields.items()}
+    fields = {}
+    for name, (msb, lsb, *high) in opc.fields.items():
+        v = (word >> lsb) & ((1 << (msb - lsb + 1)) - 1)
+        if high:                                   # a register: its number's bit 2 apart
+            v |= (word >> high[0] & 1) << 2
+            if v >= ISA.registers:
+                return None
+        fields[name] = v
     return Decoded(opc.name, fields)

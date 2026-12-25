@@ -32,7 +32,7 @@ Syntax (one statement per line; `;` or `#` starts a comment):
                                 only names defined above it, and the lines not taken define
                                 nothing (no labels, no constants)
 
-Operands: registers r0..r3; integers (123, 0x7B, 0b1111011); labels and .equ names;
+Operands: registers r0..r5; integers (123, 0x7B, 0b1111011); labels and .equ names;
 `LSB`/`MSB` for dir; expressions of whole numbers with
 `+ - * // % << >> | & ^ ~ ( )` and comparisons (1 or 0). A name may be used before its
 definition. A tape or program word is a 32-bit value, unsigned or two's complement.
@@ -70,7 +70,7 @@ def _not_keyword(name: str, where: str) -> None:
     name would never be read: refuse it rather than let `.default LSB, 240` mean 0."""
     if name.split(".")[-1].upper() in KEYWORDS:
         raise AsmError(f"{where}: '{name}' is a keyword ({'/'.join(KEYWORDS)}), not a name")
-REGS = {"r0": 0, "r1": 1, "r2": 2, "r3": 3}
+REGS = {"r0": 0, "r1": 1, "r2": 2, "r3": 3, "r4": 4, "r5": 5}
 
 # Operand order per format (assembly syntax), mapped to encoding fields.
 SYNTAX = {
@@ -424,12 +424,13 @@ def _split_operands(text: str) -> list[str]:
     return [p.strip() for p in text.split(",")] if text.strip() else []
 
 
-def _put(word: int, fld: tuple[int, int], value: int, name: str, line: int) -> int:
-    msb, lsb = fld
-    width = msb - lsb + 1
+def _put(word: int, fld: tuple[int, ...], value: int, name: str, line: int) -> int:
+    msb, lsb, *high = fld
+    low = msb - lsb + 1
+    width = low + len(high)
     if not 0 <= value < (1 << width):
         raise AsmError(f"{line}: {name}={value} does not fit {width} bits")
-    return word | (value << lsb)
+    return word | (value & (1 << low) - 1) << lsb | sum((value >> low + i & 1) << b for i, b in enumerate(high))
 
 
 def _encode(opc: Opcode, operands: list[str], symbols: dict[str, int], line: int,
@@ -442,7 +443,7 @@ def _encode(opc: Opcode, operands: list[str], symbols: dict[str, int], line: int
         if name in REG_FIELDS:
             reg = REGS.get(text.lower())
             if reg is None:
-                raise AsmError(f"{line}: expected register r0..r3, got '{text}'")
+                raise AsmError(f"{line}: expected register r0..r5, got '{text}'")
             value = reg
         else:
             value = _eval(text, symbols, line, allow_undefined=not final)

@@ -1,6 +1,6 @@
 """Runs a share of the checks, one small unit at a time, and keeps every unit that passed.
 
-  units.py KIND K N WORKERS [--done DIR] [--minutes M] [--list]      KIND: core, bmc, teeth, crtl, sdf-CORNER
+  units.py KIND K N WORKERS [--done DIR] [--minutes M] [--list]      KIND: core, bmc, proof, teeth, sw, crtl, sdf-CORNER
 
 A unit that passes leaves DIR/<unit>; a later run with the same DIR skips it, so after a failure, a time limit or
 a stopped machine only the missing units run. Each unit works in its own copy of the tree. After M minutes the
@@ -28,6 +28,14 @@ def units():
                     if line.isdigit() and p.rpartition("_")[0] == f and p.rpartition("_")[2].isdigit()]
             return past.get(t) or (-min(near)[1] if near else 600)
         return [(t, weight(t), PROOF, "formal", [sys.executable, "-u", SPLIT[a.kind], "--jobs", "1", "--timeout", "14400", t]) for t in names]
+    if a.kind == "proof":                   # the Makefile's formal-props and formal-v2
+        s = (ROOT / "Makefile").read_text(); s = "".join(re.findall(r"(?ms)^formal-(?:props|v2):.*?(?=^\n)", s))
+        slow = {"isa_regs": 900, "isa_head": 900, "isa_tail": 900, "dg_bmc": 900, "tape_bmc": 300, "bmc": 1500, "base": 1500, "kind2": 900}
+        return [(f"{f}-{t or 'all'}", slow.get(t, 60), PROOF, "formal", ["sby", "-f", f + ".sby", *([t] if t else [])])
+                for f, t in dict.fromkeys(re.findall(r"(esc_\w+)\.sby(?::(\w+))?", s))
+                if not f.startswith(("esc_under", "esc_ni"))]      # (the proofs of two contexts: a run of their own)
+    if a.kind == "sw":
+        return [(f.stem, f.stat().st_size // 1000 + 1, (*TEST, "scripts", "fpga"), "sw", [sys.executable, "-m", "pytest", "-q", f"tests/{f.name}"]) for f in sorted((ROOT / "sw/tests").glob("test_*.py"))]
     if a.kind == "teeth":
         s = (ROOT / "formal/teeth.sh").read_text()
         names = re.findall(r"(?m)^(?:tooth|y10_tooth|ind_tooth|isa_tooth|dg_tooth|ff_tooth|s5_tooth) +([a-z0-9-]+)", s) + re.findall(r'\*" ([a-z0-9-]+) "\*', s)
@@ -93,7 +101,7 @@ def worker():
             rc = p.wait(max(1, end - time.monotonic())); why = None if rc == 0 else f"exit code {rc}"
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL); p.wait(); why = "stopped at the time limit"
-        if why is None and a.kind not in (*SPLIT, "teeth"):
+        if why is None and a.kind not in (*SPLIT, "teeth", "proof", "sw"):
             try:
                 why = judge(w / cwd, log)
             except Exception as e:

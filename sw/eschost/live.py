@@ -100,9 +100,10 @@ CONFIG = ("ctx_enable_mask", "entry_pcs_packed", "pin_owned_mask", "pin_owner_pa
 
 def with_understudy(image, page: int):
     """The one-page image with an understudy in its own page (4.0, docs/11 9.1), or ValueError if the program
-    can reach an instruction of a unit the contexts share: no rule keeps two copies in step there."""
+    can reach an instruction of the capture unit or the bus timing monitor: no rule keeps two copies in step there.
+    (The line unit serves a pair on its understudy's tick, so both see it do the same.)"""
     k = image.ctx_enable.index(True)
-    shared = sorted(_ops(image, k) & (CAPTURE_OPS | {"GETM"} | UNITS["line unit"][0] | MON_OPS))
+    shared = sorted(_ops(image, k) & (CAPTURE_OPS | MON_OPS))
     if shared:
         raise ValueError(f"context {k} uses a shared unit ({', '.join(shared)}): it cannot have an understudy")
     return understudy(image, page)
@@ -119,13 +120,14 @@ def plan_update(running, new, ctx: int) -> list:
     """The runs that put `new`'s program into context ctx, the one of a pair with an understudy that does not
     drive (READ_DBG 28), while the other goes on driving the pins. ValueError where a reload of
     ctx beside the other pair's contexts would be refused (plan_reload), the two contexts of the pair share a page,
-    or the new program uses a shared unit. The new program finds the tape as the old one leaves it."""
+    or the new program uses the capture unit or the monitor. The new program finds the tape as the old one leaves it,
+    and the line unit too: while the old one drives, what the new one asks of the unit changes nothing."""
     if not has_understudy(running, ctx):
         raise ValueError(f"context {ctx} is not in a pair with an understudy")
     if running.ctx_page[ctx] == running.ctx_page[ctx ^ 1]:
         raise ValueError(f"contexts {ctx & 2} and {ctx & 2 | 1} share a page, so an update would change both; "
                          "load() the image with the understudy in a page of its own")
-    shared = sorted(_ops(new, ctx) & (CAPTURE_OPS | {"GETM"} | UNITS["line unit"][0] | MON_OPS))
+    shared = sorted(_ops(new, ctx) & (CAPTURE_OPS | MON_OPS))
     if shared:
         raise ValueError(f"the new program uses a shared unit ({', '.join(shared)})")
     if getattr(running, "ctx_under_mask") != getattr(new, "ctx_under_mask"):
