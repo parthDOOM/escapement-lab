@@ -1,9 +1,9 @@
-name: lab-gds-d68
+name: lab-gds-d65
 
-# The layout of this branch's sources at a placement density of 68 %, then its checks (the main repository's gds workflow)
+# The layout of this branch's sources at a placement density of 65 %, then its checks (the main repository's gds workflow)
 on:
   push:
-    branches: ['lab/v4-six-d68']
+    branches: ['lab/v4-six-d65']
 
 jobs:
   gds:

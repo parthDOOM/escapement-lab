@@ -1466,6 +1466,7 @@ module esc_lpair (
     input  wire [29:0] opv_c,
     input  wire        rd_c,           // it reads the tape
     input  wire        halt_c,         // a HALT completes
+    input  wire        cut,            // ... but a refused CONFIG of its pair takes the commit back (a lead's: cut_lead)
     input  wire [3:0]  lret,           // a LINE entry of context k retires
     // the unit
     input  wire        owned,
@@ -1508,8 +1509,8 @@ module esc_lpair (
   wire [4:0]  ev_ops;
   wire [29:0] ev_v;
   wire        ev_hlt, ev_p, ev_ret;
-  wire [4:0]  k_ops = ops_c & {5{k_c}};
-  wire        k_hlt = halt_c & k_c;
+  wire [4:0]  k_ops = ops_c & {5{k_c & ~cut}};
+  wire        k_hlt = halt_c & k_c & ~cut;
   wire        k_ret = pair & lret[{w, 1'b0}];
   wire        k_any = (|k_ops) | k_hlt | k_ret;
   esc_greg #(8) g_ev (.clk(clk), .rst_n(rst_n), .en(k_any | (|ev_ops) | ev_hlt | ev_ret),
