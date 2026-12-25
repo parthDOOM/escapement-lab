@@ -1,0 +1,44 @@
+name: lab-v4
+
+on:
+  push:
+    branches: ['lab/v4-runs']
+
+jobs:
+  step35:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [v342, txs-off, mode-0, mode-1, mode-2, mode-4, mode-5, mode-6, whole, whole-bitwuzla]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        if: matrix.case == 'v342'
+        with: {repository: parthDOOM/escapement, ref: v3.4.2, path: v342}
+      - uses: ./.github/actions/oss-cad-suite
+      - name: Proof
+        run: |
+          python3 lab/step35.py ${{ matrix.case }} ${{ matrix.case == 'v342' && 'v342' || '.' }} work
+          cd work/formal && timeout 20400 sby -f c.sby bmc
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'step35-${{ matrix.case }}', path: work/formal/c_bmc/logfile.txt}
+
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install pyyaml==6.0.3
+      - run: python lab/sweep.py out 4 ${{ matrix.share }} 30
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'sweep-${{ matrix.share }}', path: out}
