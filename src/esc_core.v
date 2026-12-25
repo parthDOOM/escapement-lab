@@ -136,7 +136,7 @@ module esc_core #(
     output wire [347:0]  f_core,
     output wire [32:0]   f_lu,            // {lu_el, lu_port, lu_rel, lu_drv, lu_mode, lu_bank}
     output wire [144:0]  f_park,          // {nq_e, p1_fq, p1_hit, wq1, wq0, c_park, c_hold}
-    output wire [78:0]   f_und            // {hd_push, hd_pop, hd_clr, s3, k_val, k_oe, u_val, u_oe, drv, live, differ}
+    output wire [92:0]   f_und            // {a lead's request waits, a refused CONFIG ends a pair, lu_claimed, lu_unlike, drv_s, hd_push, hd_pop, hd_clr, s3, k_val, k_oe, u_val, u_oe, drv, live, differ}
 `endif
 );
 
@@ -357,6 +357,7 @@ module esc_core #(
   wire        lu_mine   = lu_sel[cctx];                     // the committing context owns it
   wire [7:0]  claimed_c = lu_mine ? lv_claim : 8'd0;
   wire        lu_cfgf   = lu_flto | lu_fltc;                 // a CONFIG completing now faults
+  wire [3:0]  lu_cfgd;                                       // ... these contexts
 
   // ------------------------------------------------------------------ fields
   wire [2:0]  f_rd    = {insn[19], insn[23:22]};
@@ -760,8 +761,12 @@ module esc_core #(
 
   // p3ok, registered in X, says the instruction was fetched from its context's PC
   // as of X, which no commit changes before this one (pair mode: a guessed fetch).
-  wire commit_valid = run & p3v & p3ok & (cs_state == ST_RUN) & ~start & ~stop & ~ctx_stop[cctx]
-                      & ~(lu_pair & lu_cfgf & lu_mine);    // (a CONFIG that faults the pair)
+  wire commit_go    = run & p3v & p3ok & (cs_state == ST_RUN) & ~start & ~stop & ~ctx_stop[cctx];
+  // A CONFIG that a pair's unit refuses ends both contexts, and the commit at that edge with them. That is known late
+  // (the tape's word decides), so what need not wait for it uses commit_go: the unit takes a pair's requests at such an
+  // edge from no commit but the lead's, whose register alone waits (esc_lpair), and the fault is the CONFIG's (cut_lead).
+  wire cfg_cut      = lu_pair & lu_cfgf & lu_mine;
+  wire commit_valid = commit_go & ~cfg_cut;
   wire cm_ok        = commit_valid & (outcome == OC_C);
 
   // ------------------------------------------------------------------ tape port
@@ -775,7 +780,8 @@ module esc_core #(
   // reads word R[rs][7:0] when it starts a CONFIG, a CRC job or a packet with data.
   // At a start or stop edge the unit makes no access.
   wire        lu_cmc   = commit_valid & (d_op[I_SEND] | d_op[I_LINE]);
-  wire        lu_rd_c  = cm_ok & ((d_op[I_SEND] & w_push & lu_srd)
+  wire        lu_go    = commit_go & (outcome == OC_C);
+  wire        lu_rd_c  = lu_go & ((d_op[I_SEND] & w_push & lu_srd)
                                 | (d_op[I_LINE] & ((l_op == 4'd3)
                                                      | ((l_op == 4'd2) & (opb[15:8] != 8'd0)))));
   wire        lu_acc   = lu_port & ~start & ~stop;
@@ -863,8 +869,8 @@ module esc_core #(
       // A context stop of the owner at the CONFIG's completing edge wins over its
       // fault, as over the owner's commit (commit_valid): the unit ends as on that stop, and
       // nothing is recorded (sec. 9)
-      assign fault_k[gk] = ~start & ~stop & ((cm_fault & cm_sel[gk]) | c_late[gk]
-                                             | (lu_cfgf & lu_sel[gk] & ~cs_k[gk]));
+      assign fault_k[gk] = ~start & ~stop & ((commit_go & (outcome == OC_F) & cm_sel[gk]) | c_late[gk]
+                                             | lu_cfgd[gk]);
     end
   endgenerate
 
@@ -908,8 +914,10 @@ module esc_core #(
 
   // A pair with an understudy writes the tape once: an STT of the context that does not drive after
   // its edge writes nothing (sec. 9.1). The other context's commit is not at this edge, so what can
-  // end the driver here is a stop, or a fault that no commit makes: its CONFIG's, or a late head.
-  wire [3:0] ends_k = cs_k | c_late | ({4{lu_cfgf}} & lu_sel);
+  // end the driver here is a stop, or a late head.
+  // the contexts that a refused CONFIG faults: the unit's owner, of a pair those of the two that have not ended
+  assign     lu_cfgd = {4{lu_cfgf}} & lu_sel & ~cs_k & (live | {4{~lu_pair}});
+  wire [3:0] ends_k = cs_k | c_late;    // (a refused CONFIG ends both, and lets neither commit)
   wire [1:0] sw_go;                    // a swap changes pair p's driver at this edge
   wire [1:0] drv_s  = drv ^ sw_go;     // the driver after this edge, unless it ends at it
   assign stt_mute = und[cctx[1]] & (drv_s[cctx[1]] != cctx[0]) & ~ends_k[{cctx[1], drv_s[cctx[1]]}];
@@ -999,9 +1007,9 @@ module esc_core #(
   // ------------------------------------------------------------------ line unit
   // What a commit hands the unit: {CONFIG, CRC, RECV, OFF, SEND} and the operand R[rs] (the
   // instruction checker reads the same wires, isa_hand_*)
-  wire        lu_cm  = cm_ok & d_op[I_LINE];
+  wire        lu_cm  = lu_go & d_op[I_LINE];
   wire [4:0]  lu_opc = {lu_cm & (l_op == 4'd3), lu_cm & (l_op == 4'd2), lu_cm & (l_op == 4'd1),
-                        lu_cm & (l_op == 4'd0), cm_ok & d_op[I_SEND] & w_push};
+                        lu_cm & (l_op == 4'd0), lu_go & d_op[I_SEND] & w_push};
   wire [4:0]  lu_ops;
   wire [1:0]  lu_opx, drv_n;
   wire        lu_lret, lu_hlt;
@@ -1009,7 +1017,7 @@ module esc_core #(
   wire [45:0] lu_raw;
   esc_lpair u_lpair (
       .clk(clk), .rst_n(rst_n), .rst(lu_rst), .und(und), .drv_n(drv_n), .drv_s(drv_s), .surv(lu_surv), .halt(start | stop),
-      .cctx(cctx), .ops_c(lu_opc), .opv_c(opb[29:0]), .rd_c(lu_rd_c), .halt_c(cm_ok & w_halt), .lret(c_lret),
+      .cctx(cctx), .ops_c(lu_opc), .opv_c(opb[29:0]), .rd_c(lu_rd_c), .halt_c(lu_go & w_halt), .cut(cfg_cut), .lret(c_lret),
       .owned(lu_owned), .owner(lu_owner), .sel(lu_selq), .busy(lu_busy), .engaged(lu_engaged), .cxl(lu_cxl),
       .conf(lu_conf), .claimed(lu_claimed), .jc(lu_status[30:25]), .crc(lu_raw[31:0]), .count(lu_raw[45:32]),
       .port_nx(lu_portnx), .srd(lu_srd),
@@ -1351,7 +1359,7 @@ module esc_core #(
   reg f_first = 1'b1;
   always @(posedge clk) f_first <= 1'b0;
   always @(*) if (f_first) gate_rst: assume (!rst_n);
-  always @(posedge clk) if (rst_n) gate_cfg: assume (!$past(run && !start) || !run || $stable({ctx_under, ctx_enable}));
+  always @(posedge clk) if (rst_n) gate_cfg: assume (!$past(run && !start) || !run || $stable({ctx_under, ctx_enable, ctx_pair}));
   always @(*) if (rst_n) begin
     gate_now: assert (now == f_now);
     gate_dgp: assert (dg_prev == f_dgp);
@@ -1415,8 +1423,8 @@ module esc_core #(
   // A commit fault and a line unit CONFIG fault (never the owner's commit edge) at one
   // edge: the lower-numbered context is recorded (sec. 8). A CONFIG fault whose owner the
   // host stops at that edge is none (fault_k).
-  wire        lu_cfgk = lu_cfgf & ((cs_k & lu_sel) != lu_sel);
-  wire [1:0]  lu_ffc  = {lu_owner[1], lu_owner[0] | (lu_pair & cs_k[lu_owner])};   // (its lead, unless it stops now)
+  wire        lu_cfgk = |lu_cfgd;
+  wire [1:0]  lu_ffc  = {lu_owner[1], lu_owner[0] | (lu_pair & ~lu_cfgd[lu_owner])};   // (of a pair its lead, unless it has ended)
   assign      ff_hit = ~ff_valid & (cm_fault | lu_cfgk | (c_late != 4'd0));
   wire        ff_cm  = cm_fault & ~(lu_cfgk & (lu_ffc < cctx));
   wire [48:0] ffr_d  = start ? 49'd0 :
@@ -1689,6 +1697,7 @@ module esc_core #(
   always @(posedge clk) f_lv <= {lu_busy, lu_engaged, lu_cxl, lu_conf, lu_claimed, lu_status, lu_raw};
   reg [31:0] f_le;
   always @(posedge clk) f_le <= lu_e;
+  always @(*) if (rst_n && commit_go && cfg_cut) assert (!cctx[0] && und[cctx[1]] && lu_cfgd[cctx]);  // lemma-group: cut_lead
   always @(*) if (f_past_valid && rst_n && commit_valid && lu_cu && lu_mine)
     assert ({lub_u, lue_u, lux_u, luc_u, lucl_u, lust_u, luct_u, lucr_u} == f_lv && (lub_u || lu_e == f_le));  // lemma-group: book
   wire [2:0] f_rs = d_op[I_EMITR] ? {insn[13], insn[15:14]} : {insn[18], insn[21:20]};
@@ -1725,7 +1734,7 @@ module esc_core #(
                    p3v, p2_insn, p2_spc, p2v, p1_spc, p1v, psync, o_s1, fq, nq, cq, sq, now, run};
   assign f_lu   = {lu_el, lu_port, lu_rel, lu_drv, lu_mode, lu_bank};
   assign f_park = {nq_e, p1_fq, p1_hit, wq1, wq0, c_park, c_hold};
-  assign f_und  = {hd_push, hd_pop, hd_clr, o_s3, o_kval, o_koe, o_uval, o_uoe, drv, live, differ};
+  assign f_und  = {lu_evop, lu_pair & lu_cfgf, lu_claimed, lu_unlike, drv_s, hd_push, hd_pop, hd_clr, o_s3, o_kval, o_koe, o_uval, o_uoe, drv, live, differ};
 `endif
   // Live reload: a restart edge has no commit (the shared latch write flops are free for the
   // restarted context's zeros), and a cycle given to a host program write reads nothing.
@@ -1830,7 +1839,7 @@ module esc_core #(
     assume ((pin_oe & ~pin_owned) == 13'd0);
     for (twf = 0; twf < 4; twf = twf + 1)
       if (c_state[2*twf +: 2] == 2'd3)
-        assume ((c_poe[13*twf +: 13] & pown[13*twf +: 13]) == 13'd0);
+        assume ((c_poe[13*twf +: 13] & pown[13*twf +: 13] & ~(lu_pair && lu_sel[twf] ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);
     if (!run) assume (pin_oe == 13'd0);
     if (lu_owned) assume ((lu_claimed & ~owned_by[8*lu_owner +: 8]) == 8'd0);
     if (!lu_owned) assume (lu_claimed == 8'd0 && lu_drv == 8'd0 && lu_rel == 8'd0);
@@ -1875,7 +1884,7 @@ module esc_core #(
     assert ((pin_oe & ~pin_owned) == 13'd0);                                     // lemma-group: faulted
     for (fk = 0; fk < 4; fk = fk + 1)
       if (c_state[2*fk +: 2] == 2'd3)
-        assert ((c_poe[13*fk +: 13] & pown[13*fk +: 13]) == 13'd0);  // lemma-group: faulted
+        assert ((c_poe[13*fk +: 13] & pown[13*fk +: 13] & ~(lu_pair && lu_sel[fk] ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);  // lemma-group: faulted  (a pair's unit keeps its pins)
     // A pair's copies of its pins cover no other pin and are off while stopped
     assert (((o_koe | o_uoe | o_kval | o_uval) & ~((pown[26 +: 13] & {13{und[1]}}) | (pown[0 +: 13] & {13{und[0]}}))) == 13'd0 || !run);  // lemma-group: faulted
     if (!run) assert ((o_koe | o_uoe) == 13'd0);  // lemma-group: faulted
@@ -1956,8 +1965,8 @@ module esc_core #(
   // is {ADMIT, OWNER or CONFIG, owner, its PC during t, t}. A full register keeps its record
   // until a start. Edges with a late head are left out: LATE_HEAD is unreachable (P2), and the
   // record then follows it (the ISA checker leaves those states out too).
-  wire        f_ff_cs  = (ctx_stop & ~rs_k & lu_sel) == lu_sel;          // the owner is stopped (of a pair: both)
-  wire [1:0]  f_ff_co  = (lu_pair & ctx_stop[lu_owner] & ~rs_k[lu_owner]) ? {lu_owner[1], 1'b1} : lu_owner;   // whose fault it is
+  wire        f_ff_cs  = (((ctx_stop & ~rs_k) | ({4{lu_pair}} & ~live)) & lu_sel) == lu_sel;   // the owner is stopped (of a pair: both have ended)
+  wire [1:0]  f_ff_co  = (lu_pair & (~live[lu_owner] | (ctx_stop[lu_owner] & ~rs_k[lu_owner]))) ? {lu_owner[1], 1'b1} : lu_owner;   // whose fault it is
   wire        f_ff_cf  = (lu_flto | lu_fltc) & ~f_ff_cs;                 // the CONFIG's fault
   wire        f_ff_mf  = commit_valid & (outcome == OC_F);               // the commit's fault
   wire        f_ff_mw  = f_ff_mf & ~(f_ff_cf & (f_ff_co < cctx));       // ... is the one recorded
@@ -1995,8 +2004,7 @@ module esc_core #(
   always @(posedge clk) if (f_past_valid && rst_n && $past(rst_n))
     for (f_s5 = 0; f_s5 < 4; f_s5 = f_s5 + 1) if ($past(rs_k[f_s5])) begin
       // (in a pair whose other context goes on, the unit does, with its pins)
-      assert ((c_poe[13*f_s5 +: 13] & pown[13*f_s5 +: 13]
-               & ~($past(lu_on && lu_sel[f_s5]) ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);  // lemma-group: faulted
+      assert ((c_poe[13*f_s5 +: 13] & pown[13*f_s5 +: 13] & ~($past(lu_on && lu_sel[f_s5]) ? (lu_bank ? {lu_claimed[4:0], 8'd0} : {5'd0, lu_claimed}) : 13'd0)) == 13'd0);  // lemma-group: faulted
       if ($past(lu_sel[f_s5] && !lu_on)) assert (!lu_owned && lu_mode == 3'd0 && !lu_conf && !lu_cxl);  // lemma-group: restart
       if ($past(lu_sel[f_s5] && !lu_on)) assert (lu_status == 32'd0 && lu_e == 32'd0);  // lemma-group: restart
       if ($past(cap_sel[f_s5])) assert (cap_status == 32'd0 && cap_sel == 4'd0);  // lemma-group: restart
@@ -2015,12 +2023,13 @@ module esc_core #(
   // seen from outside the unit: records staged, not held (the successor of ptr against
   // rptr, from the unit's status and configuration), E_t no start or stop edge, no host
   // write and no line unit access in t, and no LDT, STT, SEND or LINE commit observed at
-  // E_t (the observation ports during t+1, whatever its outcome).
+  // E_t (the observation ports during t+1, whatever its outcome). (9.1: nor in a cycle booked for a pair's unit, or in
+  // the cycle after a lead's request, when the unit takes it.)
   wire [7:0] f_cptr  = cap_status[7:0];
   wire [7:0] f_cinc  = f_cptr + 8'd1;
   wire [7:0] f_csucc = (f_cinc == cap_cfg[15:8] && (cap_cfg[24] || cap_cfg[26])) ? cap_cfg[7:0] : f_cinc;
   wire       f_cdue  = cap_status[9:8] != 2'd0 && !(cap_cfg[26] && f_csucc == cap_rptr)
-                       && !cap_rst && !stop && !tape_host_we && !lu_port;
+                       && !cap_rst && !stop && !tape_host_we && !lu_port && !lu_accq && !lu_evop;
   wire [52:0] f_obs_d = onehot(dbg_commit_insn[31:24]);
   wire       f_obs_tp = dbg_commit_valid && (f_obs_d[I_LDT] || f_obs_d[I_STT] || f_obs_d[I_SEND]
                                              || f_obs_d[I_LINE]);
@@ -2208,7 +2217,7 @@ module esc_core #(
   reg  [7:0]  f_t_ka;
   always @(posedge clk or negedge rst_n)
     if (!rst_n) {f_t_k, f_t_krd, f_t_kp, f_t_ka} <= 11'd0;
-    else        {f_t_k, f_t_krd, f_t_kp, f_t_ka} <= {und[cctx[1]] & ~cctx[0] & (|lu_opc), und[cctx[1]] & ~cctx[0] & f_t_rq, cctx[1], opb[7:0]};
+    else        {f_t_k, f_t_krd, f_t_kp, f_t_ka} <= {und[cctx[1]] & ~cctx[0] & (|lu_opc) & ~cfg_cut, und[cctx[1]] & ~cctx[0] & f_t_rq, cctx[1], opb[7:0]};
   wire        f_t_late  = f_t_krd & ~drv_n[f_t_kp] & lu_surv[f_t_kp] & ~start & ~stop;
   wire        f_t_crd   = f_t_late | (f_t_rq & (~und[cctx[1]] | (cctx[0] & drv_n[cctx[1]])));
   wire [1:0]  f_t_uo    = {lu_owner[1], lu_owner[0] | lu_pair};        // whose cycles the unit's accesses are in

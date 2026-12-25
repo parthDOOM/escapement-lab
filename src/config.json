@@ -29,7 +29,7 @@
   "//": "failed setup at the slow corner by 0.42 ns (a tape read).",
   "//": "3.4.1 (12-16): 61.9. The release RTL at 61.7 hit it again in CTS (ctx3 g_lee, A unconnected);",
   "//": "at 61.9 all 128 clock gates keep their clock input (docs/03, v3.4.1 layout).",
-  "PL_TARGET_DENSITY_PCT": 72,
+  "PL_TARGET_DENSITY_PCT": 62,
   "//": "v2 (8x4, 11-12): timing-driven global placement. Without it the core's commit cone",
   "//": "spreads over ~700 um and its paths ping-pong across it (m1c: setup -0.89 ns, then the",
   "//": "post-GRT repair's churn congests the re-route and breaks hold); with it +2.16 ns (m1ctd).",
