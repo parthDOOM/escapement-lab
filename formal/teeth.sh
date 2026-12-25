@@ -230,7 +230,7 @@ tooth f-se0end  esc_line.v "s/wire        e_eop  = (rx_go \& eopw \& (~se0 |/wir
 tooth f-eopj    esc_line.v "s/wire        bad_eop = fast_rx \& (~x | view\[c_n\]);/wire        bad_eop = 1'b0;/" "bad_eop = 1'b0;" esc_line.sby bmc 3600
 tooth cfg-sel   esc_line.v "s/sel <= 4'd1 << op_ctx;/sel <= 4'd1;/" "sel <= 4'd1; end" esc_line.sby bmc 3600
 tooth cfg-early esc_line.v "s/    else if (!lu_hold) {own_bad_q, v_norm_q, v_ext_q, v_fs_q, w3x_q} <=/    else if (!lu_hold \&\& el == 12'd0) {own_bad_q, v_norm_q, v_ext_q, v_fs_q, w3x_q} <=/" "!lu_hold && el == 12'd0) {own_bad_q" esc_line.sby bmc 3600
-tooth ni-stop esc_core.v 's/~stop \& ~ctx_stop\[cctx\]$/~stop \& ~(|ctx_stop)/' '~stop & ~(|ctx_stop)$' esc_ni_ind.sby base 10800
+tooth ni-stop   esc_core.v 's/& ~ctx_stop\[cctx\];/\& ~(|ctx_stop);/' '& ~(|ctx_stop);' esc_ni_ind.sby base 10800
 tooth c6-grant  project.v 's/assign     imem_wgnt = imem_wpend & (core_imem_free | ~running);/assign     imem_wgnt = imem_wpend;/' 'imem_wgnt = imem_wpend;' esc_top.sby prove 600
 tooth c6-page   escapement_host.v "s/C_IMEM_PAGE: if (idx == 5'd1 \&\& wslot) mem_page <= rx_byte\[1:0\];/C_IMEM_PAGE: if (idx == 5'd1) mem_page <= rx_byte[1:0];/" "C_IMEM_PAGE: if (idx == 5'd1) mem_page <= rx_byte" esc_host.sby prove 1800
 # X1..X10 (formal/esc_host_check.sby): one tooth per command class; each runs the task
