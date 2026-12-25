@@ -1,0 +1,114 @@
+name: lab-v4-more
+
+# What the main repository runs outside its CI: every clock from 4 to 50 MHz, fresh random programs, the checker against the
+# chip on fresh programs, the contract kernel's soundness, the outside judges' probe, and every contract run on the RTL.
+on:
+  push:
+    branches: ['lab/v4-six-more']
+
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - run: python lab/sweep.py out 4 ${{ matrix.k }} 36
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'sweep-${{ matrix.k }}', path: 'out'}
+
+  lockstep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - run: COSIM_CASES=main python test/cosim/run_parallel.py --jobs 4 --seeds 300 --seed0 $((800001 + 300 * ${{ matrix.k }})) --corner-seeds 150 --corner-seed0 $((1800001 + 150 * ${{ matrix.k }}))
+
+  checker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - run: |
+          k=$((100 * ${{ matrix.k }})); s=corner=$((1800001 + k))
+          for g in ci cipair lu lub; do s=$s,$g=$((800001 + k)); done
+          for g in rxr rxrt; do s=$s,$g=$((2800001 + k)); done
+          for g in wtp wtpt; do s=$s,$g=$((3800001 + k)); done
+          for g in lux luxt; do s=$s,$g=$((4800001 + k)); done
+          cd test/cosim && python escert_diff.py --n 100 --start "$s" --jobs 4 --out ../../escdiff.jsonl
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'checker-${{ matrix.k }}', path: 'escdiff.jsonl'}
+
+  contracts-rtl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - run: python lab/units.py crtl ${{ matrix.k }} 4 4 --minutes 330
+
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - run: make contracts PYTHON=python CONTRACTS_OUT=$PWD/out
+      - run: python contracts/results/kernel_soundness.py 40000 4 4
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'contracts', path: 'out'}
+
+  judges-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y sigrok-cli tshark rtl-433 g++ libglib2.0-dev python3-dev
+          bash test/cosim/outside_decoders.sh
+      - run: python test/mutation/judge_probe.py clean --json judge_probe.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'judges-probe', path: 'judge_probe.json'}
+
