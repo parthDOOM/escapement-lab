@@ -1,0 +1,13 @@
+# Netlify caches hashed build assets and revalidates the files served at reusable URLs.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/pyodide/*
+  Cache-Control: public, no-cache
+/film/*
+  Cache-Control: public, no-cache
+/die/*
+  Cache-Control: public, no-cache
+/data/*
+  Cache-Control: public, no-cache
+/py/*
+  Cache-Control: public, no-cache

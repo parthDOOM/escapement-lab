@@ -1299,7 +1299,7 @@ module esc_line (
     // T6: the CRC register, the end edge, the cause, and the mode until the last write
     if (j_own) assert (cause == j_cause);                                              // T6
     if (j_ocrc) assert (crc == j_crc);                                                 // T6
-    if (j_act || op_recv) assert (e_ld == j_eedge);                                    // T6
+    if ((j_act && !op_crc) || op_recv) assert (e_ld == j_eedge);       // T6 (a CRC that ends a reception, 9.1: its edge is T9's)
     assert ((mode == RX) == j_rx);                                                     // T6
   end
   // T4-T6 lemmas: the model's state is the unit's

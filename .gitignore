@@ -1,0 +1,63 @@
+.venv/
+__pycache__/
+*.pyc
+_build/
+*.vcd
+*.fst
+*.log
+sim_build/
+results.xml
+asic/runs/
+node_modules/
+.DS_Store
+.idea
+*.fst.hier
+runs
+tt_submission
+src/user_config.json
+src/config_merged.json
+test/sim_build
+test/__pycache__/
+test/results.xml
+test/gate_level_netlist.v
+cosim_failures/
+*.fst.hier
+# recorded bench runs are evidence and stay in the repository, logs included
+# (scripts/check_records.py fails when a file a record lists is missing)
+!fpga/results/**/*.log
+!fpga/results/**/*.vcd
+!fpga/results/**/runs/
+!fpga/tangprimer25k/results/**/*.log
+!fpga/tangprimer25k/results/**/*.vcd
+!fpga/tangprimer25k/results/**/runs/
+# SymbiYosys work directories and logs
+formal/esc_*/
+formal/*.out
+formal/esc_core_split.sby
+formal/esc_core_split_*.v
+formal/esc_v11.sby
+formal/equiv_build/
+formal/gds_equiv_build/
+test/microscope/build/
+test/puzzle/build/
+# local harden / tools checkout
+harden-*.log
+formal/esc_v11p.sby
+test/cosim/results_*.xml
+test/cosim/cells_results_*.xml
+test/cosim/contract_rtl_results.xml
+test/results_*.xml
+# CI summaries for the results page (scripts/ci_summary.py)
+/results/
+# demo-board bundles and model traces (sw/rp2350/make_bundle.py)
+/bundles/
+/traces/
+fpga/build/
+formal/.fcache.json
+formal/esc_core_bmcsplit.sby
+# the outside judges' decoders, fetched by test/cosim/outside_decoders.sh
+build/outside-decoders/
+# the tutorial's working folder (docs/30-TUTORIAL.md)
+/mine/
+# make rerun's logs and summary (scripts/rerun.py)
+build/rerun/

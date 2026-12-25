@@ -1628,6 +1628,8 @@ module esc_core #(
   // the line unit's op inputs, as u_line is connected (for LI below)
   wire        f_lsend    = lu_ops[0], f_loff = lu_ops[1], f_lrecv = lu_ops[2], f_lcrc = lu_ops[3], f_lcfg = lu_ops[4];
   wire        f_lany     = f_lsend | f_loff | f_lrecv | f_lcrc | f_lcfg;
+  reg  [2:0]  f_lumq;                                      // the unit's mode in the cycle before
+  always @(posedge clk) f_lumq <= lu_mode;
   wire [31:0] cs_tail    = c_tail[32*cctx +: 32];
   wire [31:0] f_d_now    = cs_tmr - (is_u[cctx] ? now_m : now);
   wire [31:0] f_d_tail   = cs_tmr - cs_tail;
@@ -1912,7 +1914,8 @@ module esc_core #(
       else assert (cctx == lu_opx && cctx == own(now[1:0] + 2'd1, pair_on));  // lemma-group: lineio
       if (f_lcfg) assert (!lu_owned || lu_owner == lu_opx);  // lemma-group: lineio
       else        assert (lu_owned && lu_owner == lu_opx);  // lemma-group: lineio
-      if (!f_loff) assert (!lu_engaged);  // lemma-group: lineio
+      // (a pair's request comes a tick after it was checked: an armed RECV may have begun to receive at the edge between, and is given up)
+      if (!f_loff) assert (!lu_engaged || (und[lu_opx[1]] && lu_mode == 3'd5 && f_lumq == 3'd4));  // lemma-group: lineio
       if (f_lrecv || f_lcrc) assert (lu_conf);  // lemma-group: lineio
       if (f_lsend) assert (lu_claimed != 8'd0 && !lu_cxl);  // lemma-group: lineio
       assert (!lu_kill);  // lemma-group: commit

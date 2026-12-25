@@ -1,0 +1,9 @@
+{
+  "headers": [
+    { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/pyodide/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, no-cache" }] },
+    { "source": "/film/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, no-cache" }] },
+    { "source": "/die/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, no-cache" }] },
+    { "source": "/(data|py)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, no-cache" }] }
+  ]
+}

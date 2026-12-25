@@ -86,7 +86,7 @@ case $target in
     # them the version 4 chip took 74 % of the LUTs and found no legal placement; without them it takes 65 % with the usual mapper.
     SYN="synth_gowin -nowidelut -family gw5a -top escapement_board"
     MAP="scratchpad -copy abc9.script.flow3 abc9.script"     # the LUT mapper's three-pass script: 63 %, and a shorter slowest path
-    PNR="--seed 2 --router router2"                      # nextpnr's result depends on the seed: this one met every check below
+    PNR="--seed 7 --router router2"                      # nextpnr's result depends on the seed: this one met every check below
     yosys -q -l "$W/synth.log" \
       -p "read_verilog -DESC_NO_CG $SRC; $MAP; $SYN -run :map_ffs;
           dfflegalize -cell \$_DFF_?P?_ r -cell \$_DFFE_?P?P_ r $NEG; techmap -map +/gowin/cells_map.v $NEG;

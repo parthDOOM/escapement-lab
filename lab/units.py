@@ -32,7 +32,8 @@ def units():
         s = (ROOT / "Makefile").read_text(); s = "".join(re.findall(r"(?ms)^formal-(?:props|v2):.*?(?=^\n)", s))
         slow = {"isa_regs": 900, "isa_head": 900, "isa_tail": 900, "dg_bmc": 900, "tape_bmc": 300, "bmc": 1500, "base": 1500, "kind2": 900, "lubase": 1500, "lu": 300}
         return [(f"{f}-{t or 'all'}", slow.get(t, 60), PROOF, "formal", ["sby", "-f", f + ".sby", *([t] if t else [])])
-                for f, t in dict.fromkeys(re.findall(r"(esc_\w+)\.sby(?::(\w+))?", s))]
+                for f, t in dict.fromkeys(re.findall(r"(esc_\w+)\.sby(?::(\w+))?", s))
+                if (f, t) != ("esc_line", "bmc")]      # its assertions are proved for every number of cycles by esc_line:kind; to depth 40 it runs past a job's limit
     if a.kind == "sw":
         return [(f.stem, f.stat().st_size // 1000 + 1, (*TEST, "scripts", "fpga"), "sw", [sys.executable, "-m", "pytest", "-q", f"tests/{f.name}"]) for f in sorted((ROOT / "sw/tests").glob("test_*.py"))
                 if f.stem != "test_firmware_faults"]                   # (it needs the held-out programs, which are not here)

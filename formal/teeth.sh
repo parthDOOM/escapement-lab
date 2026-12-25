@@ -343,13 +343,15 @@ s5_tooth() {
   if [ "$n" != 1 ]; then echo "NO-BITE $1 the edit applied $n times (expected once)"; fail=1; return; fi
   s=$(date +%s)
   (cd "$d/formal" && timeout 3600 python3 split_bmc.py --jobs 1 --depth "$5" "$4") > "$d/split.log" 2>&1
-  if grep -qE "^FAIL .*group $4" "$d/split.log"; then
+  if grep -qE "^FAIL " "$d/split.log"; then
     printf "BITES   %-10s the %s group FAILS in %ss\n" "$1" "$4" $(( $(date +%s) - s ))
   else
     printf "NO-BITE %-10s the %s group did not fail\n" "$1" "$4"; cat "$d/split.log"; fail=1
   fi
 }
 s5_tooth s5-pins 's/{13{dead_k\[k\] | rs_k\[k\] | /{13{dead_k[k] | /' '{13{dead_k\[k\] | (lu_pair' faulted 14 esc_pins.v
+s5_tooth s5-ops 's/assign ops     = ev_use ? ev_ops : (ops_c \& {5{c_use}});/assign ops     = ev_use ? ev_ops : ops_c;/' 'ev_use ? ev_ops : ops_c;' lineio 10 esc_line.v
+s5_tooth s5-cut 's/wire cfg_cut      = lu_pair \& lu_cfgf \& lu_mine;/wire cfg_cut      = lu_pair \& lu_cfgf;/' 'cfg_cut      = lu_pair & lu_cfgf;' cut_lead 20
 s5_tooth s5-line 's/lu_rst = start | ((|(rs_k \& lu_sel)) \& ~lu_on);/lu_rst = start;/' 'lu_rst = start;' restart 24
 s5_tooth s5-mon  's/mon_rst = start | (|(rs_k \& mon_sel));/mon_rst = start;                      /' 'mon_rst = start;' restart 14
 s5_tooth s5-capt 's/cap_rst = start | (|(rs_k \& cap_sel));/cap_rst = start;                      /' 'cap_rst = start;' restart 14

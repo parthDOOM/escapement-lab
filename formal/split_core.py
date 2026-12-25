@@ -66,7 +66,13 @@ ENGINES = {"faulted": "aiger rIC3 -e ic3", "R2": "aiger rIC3 -e ic3"}
 # does not assert, before endmodule in the task's copy of the core, and they are proved with the group.
 # (a tag that ends a line, or a lemma-group's name)
 LEMMAS = {"R1": "esc_core_R1.vh", "book": "esc_core_book.vh"}
+# (Two such groups must not assume each other: at one step each would hold only because the other is assumed. So the
+# assertions of the other groups with lemmas are left out of each one's task, not assumed.)
 LEMMA_ENGINE, LEMMA_DEPTH = "smtbmc yices", 4
+# Groups proved in one task with another, since they need its facts at the same step and it needs theirs: what the line
+# unit is asked (lineio) and a lead's refused CONFIG (cut_lead) follow from the pair's registers (book). Alone, PDR was
+# still searching for each after 4 h.
+JOIN = {"lineio": "book", "cut_lead": "book"}
 SBY = HERE / "esc_core.sby"
 OUT = HERE / "esc_core_split.sby"
 
@@ -171,7 +177,8 @@ def main():
     tasks = {}                        # task name -> [(file, line), ...]
     for f, ln in groups:
         m = re.search(r"lemma-group:\s*(\w+)", src[f][ln - 1])
-        tasks.setdefault(m.group(1) if m else f"{Path(f).stem}_{ln}", []).append((f, ln))
+        n = m.group(1) if m else f"{Path(f).stem}_{ln}"
+        tasks.setdefault(JOIN.get(n, n), []).append((f, ln))
     unknown = set(a.only) - set(tasks)
     if unknown:
         sys.exit(f"no such task: {' '.join(sorted(unknown))} (tasks: {' '.join(tasks)})")
@@ -183,6 +190,10 @@ def main():
     past = history(a.history) if a.history else {}
     prev = {n: past.get(group_id(n, text_of(n))) for n in names}
     limit = {n: history_limit(prev[n], a.slow, a.timeout, a.floor) for n in names}
+    def lemma_tag(n):
+        tag = re.search(r"//\s*(\w+)\s*$", src[tasks[n][0][0]][tasks[n][0][1] - 1])
+        return n if n in LEMMAS else tag and tag.group(1) in LEMMAS and tag.group(1)
+    with_lem = [n for n in tasks if lemma_tag(n)]
     # a task with lemmas reads its own copy of the core, and only it assumes the other groups
     lem = {}
     for n in names:
@@ -212,6 +223,8 @@ def main():
                 at = [(own if f == "esc_core.v" else f, ln) for f, ln in tasks[n]] + [(own, ln) for ln in added]
                 keep = " ".join(f"n:$assert${f}:{ln}$*" for f, ln in at)
                 body += [f"{n}: {s}"] if n in lem else []
+                if n in lem:
+                    body += [f"{n}: chformal -assert -remove n:$assert${own if f == 'esc_core.v' else f}:{ln}$*" for g in with_lem if g != n for f, ln in tasks[g]]
                 body.append(f"{n}: chformal {'-assert2assume' if n in lem else '-assert -remove'} n:$assert$* {keep}"
                             f"{' %u' * (len(at) - 1)} %d")
     body += ["", "[files]", *files, ""]

@@ -266,8 +266,10 @@ module esc_line_rx_ref (
             // model stopped comparing them here.
             rx <= 0; act <= 0; pend <= 0; fin <= 0; sw <= 0;
         end else if (other_job) begin
-            own <= 0; own_crc <= 0;
+            // (it may end a reception in its first tick, before any access: a pair's request comes a tick late, 9.1)
+            own <= 0; own_crc <= 0; rx <= 0; act <= 0;
         end else if (recv) begin
+            rx <= 0; act <= 0;
             ra <= v[7:0]; rlim <= v[12:8];
             // The specification starts the job's status at t0 (or here, for
             // the immediate end); in ARM the status is not checked.

@@ -85,6 +85,8 @@ module esc_line_env (
       .drv_val(drv_val), .drv_oe(drv_oe));
 
   wire anyop = op_send | op_off | op_recv | op_crc | op_cfg;
+  reg [2:0] f_mdq;                             // the unit's mode in the cycle before
+  always @(posedge clk) f_mdq <= mode;
   reg f_past_valid = 1'b0;                     // the chip starts in reset, as in esc_core
   always @(posedge clk) f_past_valid <= 1'b1;
   always @(*) begin
@@ -98,7 +100,8 @@ module esc_line_env (
       if (op_cfg) assume (!owned || op_ctx == owner);
       else assume (owned && op_ctx == owner);
     end
-    if (op_send | op_recv | op_crc | op_cfg) assume (!engaged);
+    // (a pair's op was checked a tick ago: an armed RECV may have begun to receive at the edge between)
+    if (op_send | op_recv | op_crc | op_cfg) assume (!engaged || (und[op_ctx[1]] && mode == 3'd5 && f_mdq == 3'd4));
     if (op_recv | op_crc) assume (conf);
     if (op_send) assume (claimed != 8'd0 && !cxl);
   end
