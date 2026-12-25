@@ -35,7 +35,7 @@ def units():
                 for f, t in dict.fromkeys(re.findall(r"(esc_\w+)\.sby(?::(\w+))?", s))]
     if a.kind == "sw":
         return [(f.stem, f.stat().st_size // 1000 + 1, (*TEST, "scripts", "fpga"), "sw", [sys.executable, "-m", "pytest", "-q", f"tests/{f.name}"]) for f in sorted((ROOT / "sw/tests").glob("test_*.py"))
-                if f.stem != "test_firmware_faults"]                   # (it needs the held-out programs, which are not here)
+                if f.stem != "test_firmware_faults"] + [("usb_hid-pair", 300, (*TEST, "scripts", "fpga"), "sw", [sys.executable, "-m", "pytest", "-q", "tests/test_usb_hid.py", "!USB_PAIR=1"])]                   # (it needs the held-out programs, which are not here)
     if a.kind == "teeth":
         s = (ROOT / "formal/teeth.sh").read_text()
         names = re.findall(r"(?m)^(?:tooth|y10_tooth|ind_tooth|isa_tooth|dg_tooth|ff_tooth|s5_tooth) +([a-z0-9-]+)", s) + re.findall(r'\*" ([a-z0-9-]+) "\*', s)

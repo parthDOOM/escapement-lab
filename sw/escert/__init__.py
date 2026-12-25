@@ -76,10 +76,10 @@ is max over states of the zone's guaranteed lead, min over event sites.
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
-from escasm import Image, load_isa, owns, page_view
+from escasm import Image, has_understudy, load_isa, owns, page_view
 from escasm.isa import fields as isa_fields
 
 ISA = load_isa()
@@ -1396,6 +1396,36 @@ def _port_waits(lu: str, fast: bool = False) -> list:
     return [(0, 2 * SLOT, False)]
 
 
+def _without_copies(image: Image, ctx: int) -> Image:
+    """The image without the understudies, but ctx's pair's, that run their lead's program: what one stores its lead
+    stores too (docs/11 9.1)."""
+    for k in (0, 2):
+        if ctx >> 1 != k >> 1 and has_understudy(image, k) and image.entry_pcs[k] == image.entry_pcs[k + 1] \
+                and page_view(image, k).words == page_view(image, k + 1).words:
+            image = replace(image, ctx_enable=[e and j != k + 1 for j, e in enumerate(image.ctx_enable)],
+                            ctx_under=[u and p != k >> 1 for p, u in enumerate(image.ctx_under)],
+                            pin_owner=[k if o >> 1 == k >> 1 else o for o in image.pin_owner])
+    return image
+
+
+def _alone_for(image: Image, ctx: int) -> Image:
+    """The image in which context ctx of a pair with an understudy stands alone, in the place of the pair's lead. By
+    docs/11 9.1 a context of such a pair does, one tick later for an understudy, what its program does there: both own
+    the pair's pins and the line unit, whose cycles and ticks are the understudy's (formal/esc_under.sby). The other
+    context may run another build: a tape word that it may write is then not constant."""
+    k, other = ctx & 2, ctx ^ 1
+    put = lambda v, x: [x if j == k else v[j] for j in range(4)]
+    one = replace(image, ctx_enable=[e and j != k + 1 for j, e in enumerate(image.ctx_enable)],
+                  entry_pcs=put(image.entry_pcs, image.entry_pcs[ctx]), ctx_page=put(image.ctx_page, image.ctx_page[ctx]),
+                  pin_owner=[k if o >> 1 == k >> 1 else o for o in image.pin_owner],
+                  ctx_under=[u and p != k >> 1 for p, u in enumerate(image.ctx_under)])
+    if page_view(image, ctx).words != page_view(image, other).words or image.entry_pcs[ctx] != image.entry_pcs[other]:
+        there = replace(one, ctx_enable=[j == k for j in range(4)], entry_pcs=put(image.entry_pcs, image.entry_pcs[other]),
+                        ctx_page=put(image.ctx_page, image.ctx_page[other]))
+        one = replace(one, tape_unsure=frozenset(one.tape_unsure) | tape_values(there)[1])
+    return one
+
+
 def analyse(image: Image, ctx: int, max_states: int = 60_000, keys_lc: Optional[int] = None,
             ranges: Optional[dict] = None) -> Cert:
     """`ranges` ({pc: (lo, hi)}, pcs of ctx's page view): the immediate of the ADDT, ADDI,
@@ -1404,6 +1434,11 @@ def analyse(image: Image, ctx: int, max_states: int = 60_000, keys_lc: Optional[
     clocks, see band.py). Only ADDT ranges are taken in an image with a line unit context:
     the tape values (const_tape) it needs read the other immediates in every context, and
     they are not widened."""
+    image = _without_copies(image, ctx)
+    if has_understudy(image, ctx):
+        cert = analyse(_alone_for(image, ctx), ctx & 2, max_states, keys_lc, ranges)
+        cert.ctx = ctx
+        return cert
     full = image                           # checks across contexts
     image = page_view(image, ctx)          # the words ctx fetches (256; 512 when it spans)
     words = image.words

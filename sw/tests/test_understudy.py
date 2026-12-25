@@ -282,7 +282,7 @@ def test_what_an_update_refuses():
 
 def test_both_copies_are_certified_as_the_program_is():
     from escert import certify
-    for name in ("i2c_eeprom.asm", "ws2812.asm", "spi_target.asm"):
+    for name in ("i2c_eeprom.asm", "ws2812.asm", "spi_target.asm", "uart_tx.asm", "spi_tx.asm", "can_tx_lu.asm", "eth_tx.asm"):
         image = assemble_file(FW / name)
         alone, pair = certify(image), certify(understudy(image))
         assert [c.status for c in pair] == ["CHECKED"] * 2
@@ -449,3 +449,16 @@ def test_a_loop_that_only_asks_for_work_is_quiet():
     from eschost import Host
     chip = Chip(understudy(assemble(".entry 0, m\n.own 0, 0\nm: RXREADY\n JZ m\n POP r0\n JMP m\n")))
     assert Host(chip).pair_swap(0, 16, tries=5) == 1 and chip.m.driver == [1, 0]
+
+
+def test_two_builds_in_one_pair_are_certified_apart():
+    """9.1: each copy is certified as its own program, and a word that the other build stores is no constant to it."""
+    from escert import analyse
+    src = (FW / "spi_tx.asm").read_text()
+    a = understudy(assemble(src), 1)
+    assert [analyse(a, k).status for k in (0, 1)] == ["CHECKED"] * 2
+    block = min(a.tape_used)                                       # the first word of its configuration
+    store = understudy(assemble(f".entry 0, m\n.own 0, 0\nm: MOVI r0, {block}\n STT r1, r0, 0\n HALT\n"), 1)
+    a.words[256:512] = store.words[256:512]
+    a.entry_pcs = [a.entry_pcs[0], store.entry_pcs[1], *a.entry_pcs[2:]]
+    assert analyse(a, 0).status != "CHECKED"

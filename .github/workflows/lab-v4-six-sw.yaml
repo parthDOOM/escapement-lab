@@ -1,0 +1,45 @@
+name: lab-v4-six-sw
+
+# Every unit that passes is kept in a cache of its own share and source hash: re-running a failed job, or pushing
+# a change that leaves the sources alone, runs only the units still missing (lab/units.py).
+on:
+  push:
+    branches: ['lab/v4-six-sw']
+
+jobs:
+  software:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v6
+      - id: src                  # before the run: it writes files beside the sources
+        run: echo "hash=${{ hashFiles('src/**', 'test/**', 'sw/**', 'firmware/**', 'isa/**', 'contracts/**', 'packages/**', 'protocols/**', 'layout/**') }}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt pytest-xdist==3.8.0
+      - uses: actions/cache/restore@v4
+        with: {path: done, key: "done-sw-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: "done-sw-${{ matrix.k }}-${{ steps.src.outputs.hash }}-"}
+      - name: Units
+        run: python lab/units.py sw ${{ matrix.k }} 10 4 --minutes 330
+      - uses: actions/cache/save@v4
+        if: always()
+        with: {path: done, key: "done-sw-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}"}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: "sw-${{ matrix.k }}-${{ github.run_attempt }}", path: "done\nlogs"}
+
+  bench-scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt pytest-xdist==3.8.0
+      - run: make bench-test
