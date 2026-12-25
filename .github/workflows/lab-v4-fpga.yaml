@@ -1,0 +1,28 @@
+name: lab-v4-fpga
+
+on:
+  push:
+    branches: ['lab/v4-fpga']
+
+jobs:
+  fpga:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - uses: ./.github/actions/oss-cad-suite
+      - name: Bitstreams and bundles
+        run: |
+          export WORK=$PWD/fw ESC_REPO="escapement-lab ${GITHUB_SHA}, lab/v4-checks"
+          bash fpga/tangprimer25k/build.sh chip
+          bash fpga/tangprimer25k/build.sh pinid
+          PYTHON=$(which -a python3 | grep -v oss-cad | head -1) bash fpga/tangprimer25k/build.sh bundles
+          mkdir -p fbench; cp fpga/tangprimer25k/build/chip/* fbench/; cp fw/chip/synth.json fbench/; cp fw/chip/chip.fs fbench/; cp fw/chip/chip.cst fbench/
+      - uses: actions/upload-artifact@v7
+        with: {name: 'fpga-${{ github.run_attempt }}', path: "fpga/tangprimer25k/build\nfbench"}
+      - name: FPGA netlist = RTL
+        run: mkdir -p feq && python3 formal/fpga_equiv.py $PWD $PWD/fbench $PWD/feq && echo "FPGA netlist = RTL"
+
