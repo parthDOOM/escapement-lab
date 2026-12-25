@@ -1,0 +1,24 @@
+# WS2812B chain: the LED count in tape word 0, one GRB colour per following word, then
+# the latch; the host changes colours (and the count) with WRITE_TAPE while it runs. The pulse width is the
+# data bit itself (EMITX at T+T0H), as in the hand-written ws2812.asm.
+name: ws2812_gen
+title: WS2812B LED chain; tape word 0 = LED count n, words 1..n = GRB colours; latched, repeated for ever
+refs: ["WorldSemi WS2812B datasheet V5 (2019) to V6 (2025), Data Transfer Time: T0H 220-380 ns, T1H, T0L and T1L 580-1000 ns, RES > 280 us; here T0H 355, T0L 975, T1L 605 ns each to the nearest tick, the bit and T1H (725 ns) following, so every limit is 25 ns away and T1H stays over T1L (a 1 above half the bit, as sigrok rgb_led_ws281x reads it); a 300 us latch"]
+context: 3
+pins:
+  D: {pin: 0, idle: 0}
+constants:
+  T0H: (CLK_KHZ * 355 + 500000) // 1000000         # 355 ns = 9 ticks at 25 MHz
+  T0L: (CLK_KHZ * 975 + 500000) // 1000000         # 975 ns = 24 ticks
+  T1L: (CLK_KHZ * 605 + 500000) // 1000000         # 605 ns = 15 ticks
+  TBIT: T0H + T0L                                   # 1,330 ns = 33 ticks
+  T1H: TBIT - T1L                                   # 725 ns = 18 ticks
+  TLATCH: (CLK_KHZ * 300 + 999) // 1000            # 300 us low, rounded up
+asserts:
+  - "TBIT >= 30, the bit loop and the work between LEDs need at least 30 ticks per bit"
+symbols:
+  bit:   [[{D: 1}, T0H], [{D: data}, T1H - T0H], [{D: 0}, TBIT - T1H]]
+  latch: [[{D: 0}, TLATCH]]
+frame: [{bits: 24, order: msb, symbol: bit}]
+source: {kind: tape, base: 0, count: tape}
+packet: {after: [latch]}

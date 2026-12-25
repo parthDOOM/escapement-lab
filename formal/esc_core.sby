@@ -1,0 +1,302 @@
+# Formal verification of esc_core (docs/04-VERIFICATION.md). Run: sby -f esc_core.sby <task>
+#   cover : reachability of every property's precondition (vacuity guard)
+#   bmc   : bounded safety from reset (depth 32 is out of reach for yices; 16 is ~1 min)
+#   pdr   : UNBOUNDED safety by IC3/PDR (ABC); a PASS holds for every reachable state
+#   kind  : UNBOUNDED safety by k-induction (fails if the properties are not k-inductive)
+#   ahead : UNBOUNDED, by k-induction, of the labelled assertions only (ahead_*: v1.5's
+#           registered tests B1-B5, v1.6's X-stage decode B6-B7 and registered operands
+#           B8-B9; v1.7: B0, the slot registers; 3.1: B7S; v3.2: BE, the held X select
+#           (D-74), and S2a-S2c, the gated pipeline banks (D-76)), which every other task
+#           assumes; the other assertions are removed
+#   tw    : v2 UNBOUNDED, by k-induction: the twelve tripwire properties (each proved
+#           by the tasks above) imply that the tripwire bank stays 0 (tw_zero); the other
+#           assertions are removed
+#   park  : v3.2 UNBOUNDED, by k-induction: a parked fetch (a waiting context's) takes the
+#           word the store would have returned (park_*, with one store address and its word
+#           modelled); the other assertions are removed, the ahead lemmas assumed as everywhere
+#   park_cover : reachability of the park properties' preconditions
+#   park_bmc : the park properties bounded from reset (depth 24): the induction's base case
+#           is only 6 steps, too short for a write to land while a WAIT is in flight, so
+#           the p-guard tooth (teeth.sh) is scored here
+#   isa   : UNBOUNDED, by k-induction at depth 4: each committed instruction's effect is the
+#           one docs/11-SEMANTICS.md section 7 gives (formal/esc_isa_check.v, its isa_*
+#           assertions but the retry grid's and the hand-offs'); every other assertion of the
+#           design, each proved by its own task, is assumed
+#   isa_flow, isa_regs, isa_vals, isa_time, isa_head, isa_tail, isa_tel, isa_flag, isa_unit :
+#           the isa task's assertions in nine parts, each under the isa task's assumptions; these
+#           are what formal-props runs (at most 5 minutes each, side by side on a laptop; the isa
+#           task in one piece had not ended after 2 hours on version 3.4.2). The isa task is what
+#           the planted bugs run on (teeth.sh), where a counterexample ends it in seconds.
+#           sw/tests/test_formal_parts.py checks that every assertion is in exactly one part
+#   isa_hand : UNBOUNDED, by k-induction at depth 4: what a commit hands the line unit and the
+#           monitor (isa_hand_*), under the isa task's assumptions. Alone it takes seconds; with
+#           the isa task's assertions that proof had not ended after 100 minutes
+#   isa_cover : reachability of the ISA checker's cases (isa_cv_*), under the same assumptions
+#   isa_bmc : the isa assertions bounded from reset (depth 20), kept as the fallback had the
+#           induction not closed; not in formal-props (a step past 10 takes over 44 minutes)
+#   isa_ff_tick_bmc : the ISA first-fault timestamp assertion alone, bounded from reset
+#           through the first commits. The i-ff-tick control is scored here.
+#   isa_grid : UNBOUNDED, by k-induction at depth 8: the retry grid (isa_retry_*), the rest assumed
+#   monh  : UNBOUNDED, by k-induction: what the core hands the bus timing monitor (monh_*:
+#           its run input is the run without the stop edge, its start the start; its counts
+#           and record unchanged at a stop edge and outside a run; the record's tick is now
+#           in the violation's cycle and holds while the record is valid), the rest assumed
+#   monh_cover : reachability of a record taken and of a stop with a record and counts held
+#   monh_bmc : the monh properties bounded from reset (depth 16): a record is first taken
+#           at step 11, past the induction's base case, so the tick teeth are scored here
+#   tape  : 3.4, UNBOUNDED, by k-induction at depth 4: the tape memory path (Y1-Y7): behind the
+#           core's port, project.v's select and escapement_sram, a free memory tracks one address
+#           (formal/esc_tape_ref.v); every read of it returns the last word written to it, by any
+#           user, no write is lost or reordered, and a user denied the port waits as docs/11
+#           section 6.5-6.6 says; every other assertion is assumed (each proved by its own task)
+#   tape_bmc : the Y properties bounded from reset (boolector, depth 18: step 19 needs over
+#           2.5 GB), the teeth's task (teeth.sh y-*)
+#   tape_cover : reachability of the tape cases (tape_cv*), under the tape task's assumptions,
+#           to depth 12 (all six are reached by step 11). tape_cv2, a received word written to
+#           the tracked address, is left to the induction and esc_line.sby's covers: a 32-bit
+#           receive takes hundreds of cycles, and searching for it ran past 8 GB
+#   dg    : UNBOUNDED, by k-induction: the digest register and READ_DBG select 16 equal a
+#           model of docs/11-SEMANTICS.md sec. 10.1 written from the specification alone
+#           (formal/esc_digest_check.v, its dg_* assertions); every other assertion assumed
+#   dg_bmc : the dg assertions bounded from reset (depth 12: commits from step 6, an output
+#           change folded at step 8; step 10 alone takes 5 minutes, and each step about doubles)
+#   dg_cover : reachability of each kind of active edge (dg_cv_*), under the same assumptions
+#   dg_lit : as dg, with the wv list as sec. 10.1 printed it up to v3.3 (no GETM): its induction
+#           step FAILS (sby reports UNKNOWN: the base case, depth 4, reaches no GETM commit),
+#           because the RTL folds GETM's result (as the ISS does); kept to show the difference
+[tasks]
+bmc
+cover
+pdr
+kind
+ahead
+tw
+park
+park_cover
+park_bmc
+isa
+isa_flow isa_part
+isa_regs isa_part
+isa_vals isa_part
+isa_time isa_part
+isa_head isa_part
+isa_tail isa_part
+isa_tel isa_part
+isa_flag isa_part
+isa_unit isa_part
+isa_hand
+isa_cover
+isa_bmc
+isa_ff_tick_bmc
+isa_grid
+monh
+monh_cover
+monh_bmc
+tape
+tape_bmc
+tape_cover
+dg
+dg_bmc
+dg_cover
+dg_lit
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+cover: mode cover
+cover: depth 48
+pdr: mode prove
+kind: mode prove
+kind: depth 12
+ahead: mode prove
+ahead: depth 8
+tw: mode prove
+tw: depth 2
+park: mode prove
+park: depth 6
+park_cover: mode cover
+park_cover: depth 40
+park_bmc: mode bmc
+park_bmc: depth 24
+isa: mode prove
+isa: depth 4
+isa_part: mode prove
+isa_part: depth 4
+isa_hand: mode prove
+isa_hand: depth 4
+isa_cover: mode cover
+isa_cover: depth 40
+isa_bmc: mode bmc
+isa_bmc: depth 20
+isa_ff_tick_bmc: mode bmc
+isa_ff_tick_bmc: depth 10
+isa_grid: mode prove
+isa_grid: depth 8
+monh: mode prove
+monh: depth 4
+monh_cover: mode cover
+monh_cover: depth 30
+monh_bmc: mode bmc
+monh_bmc: depth 16
+tape: mode prove
+tape: depth 4
+tape_bmc: mode bmc
+tape_bmc: depth 18
+tape_cover: mode cover
+tape_cover: depth 12
+dg: mode prove
+dg: depth 4
+dg_bmc: mode bmc
+dg_bmc: depth 12
+dg_cover: mode cover
+dg_cover: depth 20
+dg_lit: mode prove
+dg_lit: depth 4
+
+[engines]
+bmc: smtbmc yices
+cover: smtbmc yices
+pdr: abc pdr
+kind: smtbmc yices
+ahead: smtbmc yices
+tw: smtbmc yices
+park: smtbmc yices
+park_cover: smtbmc yices
+park_bmc: smtbmc yices
+isa: smtbmc yices
+isa_part: smtbmc yices
+isa_hand: smtbmc yices
+isa_cover: smtbmc yices
+isa_bmc: smtbmc yices
+isa_ff_tick_bmc: smtbmc yices
+isa_grid: smtbmc yices
+monh: smtbmc yices
+monh_cover: smtbmc yices
+monh_bmc: smtbmc yices
+tape: smtbmc boolector
+tape_bmc: smtbmc boolector
+tape_cover: smtbmc boolector
+dg: smtbmc yices
+dg_bmc: smtbmc yices
+dg_cover: smtbmc yices
+dg_lit: smtbmc yices
+
+[script]
+ahead: read -define ESC_AHEAD_CHECK
+tw: read -define ESC_TW_CHECK
+park: read -define ESC_PARK_CHECK
+park_cover: read -define ESC_PARK_CHECK
+park_bmc: read -define ESC_PARK_CHECK
+isa: read -define ESC_ISA_CHECK
+isa_part: read -define ESC_ISA_CHECK
+isa_hand: read -define ESC_ISA_CHECK
+isa_cover: read -define ESC_ISA_CHECK
+isa_bmc: read -define ESC_ISA_CHECK
+isa_ff_tick_bmc: read -define ESC_ISA_CHECK
+isa_grid: read -define ESC_ISA_CHECK
+monh: read -define ESC_MONH_CHECK
+monh_cover: read -define ESC_MONH_CHECK
+monh_bmc: read -define ESC_MONH_CHECK
+tape: read -define ESC_TAPE_CHECK
+tape_bmc: read -define ESC_TAPE_CHECK
+tape_cover: read -define ESC_TAPE_CHECK
+isa: read -formal esc_isa_check.v
+isa_part: read -formal esc_isa_check.v
+isa_hand: read -formal esc_isa_check.v
+isa_cover: read -formal esc_isa_check.v
+isa_bmc: read -formal esc_isa_check.v
+isa_ff_tick_bmc: read -formal esc_isa_check.v
+isa_grid: read -formal esc_isa_check.v
+tape: read -formal esc_tape_ref.v
+tape_bmc: read -formal esc_tape_ref.v
+tape_cover: read -formal esc_tape_ref.v
+dg: read -define ESC_DG_CHECK
+dg_bmc: read -define ESC_DG_CHECK
+dg_cover: read -define ESC_DG_CHECK
+dg_lit: read -define ESC_DG_CHECK
+dg_lit: read -define ESC_DG_LITERAL
+dg: read -formal esc_digest_check.v
+dg_bmc: read -formal esc_digest_check.v
+dg_cover: read -formal esc_digest_check.v
+dg_lit: read -formal esc_digest_check.v
+~pdr: read -formal -DFORMAL -DFORMAL_ANYNOW esc_greg.v esc_ctx.v esc_pins.v esc_cap.v esc_mon.v esc_line.v esc_core.v
+pdr: read -formal -DFORMAL -DESC_CORE_PDR esc_greg.v esc_ctx.v esc_pins.v esc_cap.v esc_mon.v esc_line.v esc_core.v
+prep -top esc_core
+# (the clock gates' module, clk passed through in these builds: the solver wants to see clk itself)
+flatten t:esc_cg
+opt_clean
+ahead: chformal -assert -remove n:$assert$*
+tw: chformal -assert -remove c:* c:tw_zero %d
+park: chformal -assert -remove c:* c:park_* %d
+park_bmc: chformal -assert -remove c:* c:park_* %d
+# isa: the design's own assertions, each proved unbounded by its own task (pdr, kind,
+# ahead, the module proofs), are assumed rather than removed, so the induction starts
+# only from states those proofs allow
+isa: chformal -assert2assume c:* c:isa_* %d
+isa: chformal -assert -remove c:isa_retry_* c:isa_hand_*
+# (a pattern knows * and ?, not a range: isa_r[0-3] matches isa_r0 and isa_r3 alone)
+isa_part: chformal -assert2assume c:* c:isa_* %d
+isa_flow: chformal -assert -remove c:isa_* c:isa_if_* %d c:isa_out %d c:isa_state %d c:isa_pc %d c:isa_lr %d
+isa_regs: chformal -assert -remove c:isa_* c:isa_r? %d
+isa_vals: chformal -assert -remove c:isa_* c:isa_sh %d c:isa_lc %d c:isa_tmr %d c:isa_ish %d
+isa_time: chformal -assert -remove c:isa_* c:isa_tpast %d
+isa_head: chformal -assert -remove c:isa_* c:isa_q_cnt %d c:isa_q0 %d c:isa_q1 %d
+isa_tail: chformal -assert -remove c:isa_* c:isa_q2 %d c:isa_q3 %d
+isa_tel: chformal -assert -remove c:isa_* c:isa_tel_* %d c:isa_irq_* %d
+isa_flag: chformal -assert -remove c:isa_* c:isa_z %d c:isa_c %d
+isa_unit: chformal -assert -remove c:isa_* c:isa_ff_* %d c:isa_capt_* %d c:isa_lu_* %d c:isa_mbx_* %d c:isa_mon_* %d c:isa_tape_* %d
+# isa_hand: the hand-offs (isa_hand_*) alone; the checker's other assertions are removed
+isa_hand: chformal -assert2assume c:* c:isa_* %d
+isa_hand: chformal -assert -remove c:isa_* c:isa_hand_* %d
+# isa_grid: the retry grid (isa_retry_*) alone, by a deeper induction: a retry spans four
+# ticks, so it assumes everything else, the checker's other isa_* assertions included (the isa
+# task proves those without the grid, so nothing is assumed in a circle)
+isa_grid: chformal -assert2assume c:* c:isa_retry_* %d
+# monh: the monitor's run view and the record's tick (monh_*), every other assertion assumed
+monh: chformal -assert2assume c:* c:monh_* %d
+monh_cover: chformal -assert2assume
+monh_cover: chformal -cover -remove c:* c:monh_cv* %d
+monh_bmc: chformal -assert2assume c:* c:monh_* %d
+isa_bmc: chformal -assert -remove c:* c:isa_* %d
+# Assuming the independently proved FF record equality would mask the planted tick error.
+isa_ff_tick_bmc: chformal -assert -remove c:* c:isa_ff_tick %d
+isa_cover: chformal -assert2assume
+# (isa_cover keeps the same assumptions as isa, so a reached cover shows they do not exclude it)
+isa_cover: chformal -cover -remove c:* c:isa_cv* %d
+# tape (3.4): Y1-Y6 of formal/esc_tape_ref.v, the tape memory path, by k-induction; every other
+# assertion of the design, each proved by its own task, is assumed (as for isa)
+tape: chformal -assert2assume c:* c:Y* %d
+tape_bmc: chformal -assert -remove c:* c:Y* %d
+tape_cover: chformal -assert2assume
+tape_cover: chformal -cover -remove c:* c:tape_cv* %d
+tape_cover: chformal -cover -remove c:tape_cv2
+park_cover: chformal -assert -remove
+dg: chformal -assert2assume c:* c:dg_* %d
+dg_bmc: chformal -assert -remove c:* c:dg_* %d
+dg_lit: chformal -assert2assume c:* c:dg_* %d
+dg_cover: chformal -assert2assume
+dg_cover: chformal -cover -remove c:* c:dg_cv* %d
+park_cover: chformal -cover -remove c:* c:park_cv* %d
+# PDR needs defined initial values: every flop is async-reset and step 0 is assumed to be
+# in reset, so the pre-reset contents are irrelevant; the unbounded run reaches the 2^32
+# wrap without FORMAL_ANYNOW.
+# $shiftx part-selects (c_r0[32*cctx +: 32]) map to x for out-of-range indices, which a
+# 2-bit index over a 128-bit bus never reaches; zero them so the AIG has no x.
+pdr: setundef -undriven -anyseq
+pdr: techmap
+pdr: opt -fast
+pdr: setundef -zero
+pdr: setundef -init -zero
+
+[files]
+../src/esc_ctx.v
+../src/esc_pins.v
+../src/esc_cap.v
+../src/esc_mon.v
+../src/esc_line.v
+../src/esc_greg.v
+../src/esc_core.v
+esc_isa_check.v
+esc_isa_enc.vh
+esc_tape_ref.v
+esc_digest_check.v

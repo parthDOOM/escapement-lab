@@ -1,0 +1,25 @@
+# DMX512 transmitter: break, mark after break, then the start code and 511 slots from
+# the tape (four slots per word, low byte first), repeated for ever.
+name: dmx512_tx
+title: DMX512 transmitter; start code and 511 slots from tape words 0-127, refreshed continuously
+refs: ["ANSI E1.11-2024 (DMX512-A), Table 6 (as in 2008), output of the transmitting UART: bit time 3.92-4.08 us (250 kbit/s), BREAK 92 us min, MARK AFTER BREAK 12 us min, slots of 1 start, 8 data LSB first, 2 stop bits; the bit is rounded to the nearest tick and the asserts keep it inside 3.92-4.08 us, the MAB is rounded up"]
+context: 0
+pins:
+  TX: {pin: 0, idle: 1}
+constants:
+  BIT: (CLK_KHZ + 125) // 250                       # 4 us = 100 ticks at 25 MHz, to the nearest tick
+  BREAK: CLK_KHZ * 100 // 1000                      # 100 us (92 us min)
+  MAB: (CLK_KHZ * 12 + 999) // 1000                 # 12 us min, rounded up
+asserts:
+  - "CLK_KHZ >= 2942, a clock of 2942 kHz or more for a CHECKED certificate"
+  - "BIT * 1000000 >= 3920 * CLK_KHZ, a bit of 3.92 us or more (E1.11-2024 Table 6)"
+  - "BIT * 1000000 <= 4080 * CLK_KHZ, a bit of 4.08 us or less (E1.11-2024 Table 6)"
+symbols:
+  break: [[{TX: 0}, BREAK]]
+  mab:   [[{TX: 1}, MAB]]
+  start: [[{TX: 0}, BIT]]
+  bit:   [[{TX: data}, BIT]]
+  stop:  [[{TX: 1}, 2 * BIT]]
+frame: [start, {bits: 8, order: lsb, symbol: bit}, stop]
+source: {kind: tape, base: 0, count: 128, units_per_word: 4}
+packet: {before: [break, mab]}

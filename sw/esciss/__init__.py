@@ -1,0 +1,12 @@
+"""Escapement instruction-set simulator (cycle-by-cycle model of docs/11-SEMANTICS.md).
+
+Written independently of the RTL; shares only the encoding tables (isa/isa.yaml via escasm).
+"""
+
+from escasm import Image
+
+from .machine import (FAULTED, HALTED, IDLE, RUNNING, Machine, ahead, default_board, reached,
+                      shift_in)
+
+__all__ = ["Machine", "Image", "ahead", "reached", "shift_in", "default_board",
+           "IDLE", "RUNNING", "HALTED", "FAULTED"]

@@ -1,0 +1,40 @@
+# Assume-guarantee proof of the line unit's assertions for all time (formal/esc_line_env.v):
+# v1.6's registered transmit bit and pin writes against their definitions, with the lemmas
+# that make them inductive, the CONFIG slot lemma and the W0 latch contract, from the input
+# rules esc_core proves (its LI assertions). ESC_LINE_CHECK keeps v1.6's assertions in this
+# proof only; esc_core's proofs leave them out (D-44).
+# T1-T3 (transmit timing and levels, receive start/sample/decode) and T4-T6 (destuffing and
+# the hunt, stored bits and tape writes, CRC and end cause) bind reference models written from
+# docs/11 sec. 6.6 alone; T4-T6's model is formal/esc_line_rx_ref.v.
+#   kind : UNBOUNDED, by k-induction (minutes)
+#   bmc  : bounded from reset (the check that a weakened copy fails, docs/04)
+# Run: sby -f esc_line.sby kind | bmc
+[tasks]
+kind
+bmc
+
+[options]
+kind: mode prove
+kind: depth 16
+bmc: mode bmc
+bmc: depth 40
+
+[engines]
+# bitwuzla for both (4.0, with txs in the model): kind takes 35 s (boolector 2 minutes, yices
+# 20), and bmc 16 minutes on a GitHub runner (boolector 56)
+kind: smtbmc bitwuzla
+bmc: smtbmc bitwuzla
+
+[script]
+read -formal -DFORMAL -DESC_LINE_CHECK esc_greg.v esc_line_rx_ref.v esc_line_job_ref.v esc_line.v esc_line_env.v
+prep -top esc_line_env
+# (the clock gates' module, clk passed through in these builds: the solver wants to see clk itself)
+flatten t:esc_cg
+opt_clean
+
+[files]
+../src/esc_line.v
+../src/esc_greg.v
+esc_line_rx_ref.v
+esc_line_job_ref.v
+esc_line_env.v
