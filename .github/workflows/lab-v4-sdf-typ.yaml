@@ -1,0 +1,45 @@
+name: lab-v4-sdf-typ
+
+# The contracts on the routed netlist with its delays, typical corner. Units that pass are kept (lab/units.py).
+on:
+  push:
+    branches: ['lab/v4-sdf-typ']
+
+jobs:
+  sdf-typ:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    steps:
+      - uses: actions/checkout@v6
+      - id: src                  # before the run: it writes files beside the sources
+        run: echo "hash=${{ hashFiles('src/**', 'test/**', 'sw/**', 'firmware/**', 'isa/**', 'contracts/**', 'packages/**', 'protocols/**', 'layout/**') }}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - name: Standard-cell models at the pinned PDK commit
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK pdk
+          git -C pdk sparse-checkout set --no-cone /ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/ /ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/
+          git -C pdk checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+      - name: The routed netlist and its delays
+        run: |
+          (cd layout && sha256sum -c SHA256) && mkdir sdf
+          gunzip -c layout/gate_level_netlist.v.gz > sdf/gate_level_netlist.v
+          gunzip -c layout/nom_typ_1p20V_25C.sdf.gz > sdf/tt_um_escapement__nom_typ_1p20V_25C.sdf
+      - uses: actions/cache/restore@v4
+        with: {path: done, key: "done-sdf-nom_typ_1p20V_25C-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: "done-sdf-nom_typ_1p20V_25C-${{ matrix.k }}-${{ steps.src.outputs.hash }}-"}
+      - name: Units
+        env:
+          PDK_ROOT: ${{ github.workspace }}/pdk
+        run: python lab/units.py sdf-nom_typ_1p20V_25C ${{ matrix.k }} 19 2 --minutes 330
+      - uses: actions/cache/save@v4
+        if: always()
+        with: {path: done, key: "done-sdf-nom_typ_1p20V_25C-${{ matrix.k }}-${{ steps.src.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}"}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: "sdf-nom_typ_1p20V_25C-${{ matrix.k }}-${{ github.run_attempt }}", path: "done\nlogs"}
