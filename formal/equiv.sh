@@ -106,9 +106,11 @@ memory_map; opt_clean; rename esc_line gate; write_rtlil gate.il"
     echo "FAIL: see $OUT/line/dprove.log"; exit 1
   fi
   echo "step 2: the netlist against the RTL with that esc_line"
-  GOLD_RTL="read_rtlil $OUT/line/gate.il
-rename gate esc_line
-read_verilog -DSCL_sg13cmos5l_stdcell ${RTL_CUT//$SRC\/esc_line.v/}"
+  # (esc_line.v also holds esc_lpair, which stays as written: only the module esc_line is replaced)
+  GOLD_RTL="read_verilog -DSCL_sg13cmos5l_stdcell $RTL_CUT
+delete esc_line
+read_rtlil $OUT/line/gate.il
+rename gate esc_line"
   cut_net "$NET" "$OUT/cut/netlist.v"
   READ_GATE="read_verilog $OUT/cut/netlist.v"
 fi

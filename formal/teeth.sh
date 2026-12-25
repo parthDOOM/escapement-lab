@@ -631,7 +631,7 @@ if [ -z "$SEL" ] || [[ " $SEL " == *" ni-units "* ]]; then
 fi
 
 # y-lead, y-mute: which STT of a pair with an understudy is written (Y10, sec. 9.1). y-lead: the driver's
-# late head does not count as its end, so the understudy's store at that edge is lost; y-mute: both contexts write. The first
+# stop does not count as its end, so the understudy's store at that edge is lost; y-mute: both contexts write. The first
 # such edge is past tape_bmc's depth, so they are scored as the ISA teeth are, on the induction.
 # y-busy, y-win: a swap that does not see the pair's instructions, or takes a window already begun (Y11).
 # y10_tooth NAME SED PLANTED_REGEX [WANT, default Y10_once]
@@ -656,7 +656,7 @@ y10_tooth() {
     tail -5 "$d/sby.log"; fail=1
   fi
 }
-y10_tooth y-lead "s/ends_k = cs_k | c_late;/ends_k = cs_k;/" 'ends_k = cs_k;'
+y10_tooth y-lead "s/ends_k = cs_k | c_late;/ends_k = c_late;/" 'ends_k = c_late;'
 y10_tooth y-mute "s/stt_mute = und\[cctx\[1\]\] & (drv/stt_mute = 1'b0 \& (drv/" "stt_mute = 1'b0"
 y10_tooth y-busy "s/wire act = cm_ok & (cctx\[1\] == gk\[0\]) &/wire act = cm_ok \& (cctx == {gk[0], 1'b0}) \&/" "cctx == {gk\[0\], 1'b0}" Y11_
 y10_tooth y-win  "s/sw_b_n\[gk\]          = ctx_swap\[gk\] | (/sw_b_n[gk]          = (/" 'sw_b_n\[gk\]          = (' Y11_
