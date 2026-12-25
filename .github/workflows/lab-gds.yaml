@@ -1,0 +1,176 @@
+name: lab-gds-d72
+
+# The layout of this branch's sources at a placement density of 72 %, then its checks (the main repository's gds workflow)
+on:
+  push:
+    branches: ['lab/v4-six-d72']
+
+jobs:
+  gds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      actions: write        # a retry deletes the crashed attempt's GDS_logs artifact (D-72)
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      # Up to three attempts (D-72). OpenROAD's timing-driven global placement can crash on
+      # the very input it placed in another run (#11977, docs/24-TOOL-BUGS.md), so a crash
+      # there (Signal 11 or RSZ-1008) builds again; any other failure is not retried. Before a
+      # retry the crashed attempt's logs are kept as GDS_logs_attempt<n>, and its GDS_logs
+      # artifact, which the action would fail to upload a second time, is deleted. The step
+      # named "Build GDS" passes only if an attempt did, and the steps after it check it.
+      - name: Build GDS, attempt 1
+        id: build1
+        continue-on-error: true
+        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7
+        with:
+          pdk: ihp-sg13cmos5l
+          tools-ref: bd9a8196a1fbf380955e639ff566b0218d6208c7
+          librelane-version: 3.1.0.dev4
+
+      - name: Placement crash after attempt 1?
+        id: retry1
+        if: ${{ !cancelled() && steps.build1.outcome == 'failure' }}
+        run: bash scripts/gds_retry.sh check
+
+      - name: Keep attempt 1's logs
+        if: ${{ !cancelled() && steps.retry1.outputs.retry == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: GDS_logs_attempt1
+          path: runs/wokwi/*
+
+      - name: Clear attempt 1
+        if: ${{ !cancelled() && steps.retry1.outputs.retry == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/gds_retry.sh clean
+
+      - name: Build GDS, attempt 2
+        id: build2
+        if: ${{ !cancelled() && steps.retry1.outputs.retry == 'true' }}
+        continue-on-error: true
+        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7
+        with:
+          pdk: ihp-sg13cmos5l
+          tools-ref: bd9a8196a1fbf380955e639ff566b0218d6208c7
+          librelane-version: 3.1.0.dev4
+
+      - name: Placement crash after attempt 2?
+        id: retry2
+        if: ${{ !cancelled() && steps.build2.outcome == 'failure' }}
+        run: bash scripts/gds_retry.sh check
+
+      - name: Keep attempt 2's logs
+        if: ${{ !cancelled() && steps.retry2.outputs.retry == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: GDS_logs_attempt2
+          path: runs/wokwi/*
+
+      - name: Clear attempt 2
+        if: ${{ !cancelled() && steps.retry2.outputs.retry == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/gds_retry.sh clean
+
+      - name: Build GDS, attempt 3
+        id: build3
+        if: ${{ !cancelled() && steps.retry2.outputs.retry == 'true' }}
+        continue-on-error: true
+        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7
+        with:
+          pdk: ihp-sg13cmos5l
+          tools-ref: bd9a8196a1fbf380955e639ff566b0218d6208c7
+          librelane-version: 3.1.0.dev4
+
+      - name: Build GDS
+        id: build
+        if: ${{ !cancelled() }}
+        run: |
+          for o in "${{ steps.build1.outcome }}" "${{ steps.build2.outcome }}" "${{ steps.build3.outcome }}"; do
+            if [ "$o" = success ]; then echo "GDS built ($o)"; exit 0; fi
+          done
+          echo "No attempt built the GDS: ${{ steps.build1.outcome }} / ${{ steps.build2.outcome }} / ${{ steps.build3.outcome }}"
+          exit 1
+
+      - name: Precheck
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: TinyTapeout/tt-gds-action/precheck@df73a1e7b52e940423ff55f9354b2b8140d38cb7
+        with:
+          tools-ref: bd9a8196a1fbf380955e639ff566b0218d6208c7
+
+      - name: GL test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: TinyTapeout/tt-gds-action/gl_test@df73a1e7b52e940423ff55f9354b2b8140d38cb7
+
+      - name: Standard-cell liberty at the pinned PDK commit
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK equiv-pdk
+          cd equiv-pdk
+          git sparse-checkout set --no-cone '/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/'
+          git checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+
+      # yosys and ABC only, so the suite's Python does not shadow the job's
+      - uses: ./.github/actions/oss-cad-suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          tools: yosys yosys-abc
+
+      - name: Equivalence
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          NET=$(find tt_submission -name 'tt_um_escapement.v' | head -1)
+          test -n "$NET"
+          PDK_ROOT="$PWD/equiv-pdk" bash formal/equiv.sh "$NET" 2>&1 | tee equiv.log
+
+      - name: Results page summary
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/ci_summary.py results/summary.json equiv equiv.log
+
+      - name: Upload results page summary
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-summary-equivalence
+          path: results/summary.json
+
+      - name: Upload equivalence logs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: equivalence-logs
+          path: |
+            equiv.log
+            formal/equiv_build/*.log
+
+      # The GDS read back with KLayout, every cell known by its shapes (not its name), compared
+      # with the sign-off netlist and proved equal to the RTL, after three controls (one via
+      # deleted, one Metal2 short, one Metal1 short to a power rail) are caught:
+      # formal/gds_equiv.sh. A second reading of the
+      # layout that shares no tool with the flow's own LVS (the cells' reference geometry still
+      # comes from the PDK).
+      - name: GDS read back, cells by geometry, and its equivalence
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          git -C equiv-pdk sparse-checkout add '/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/gds/'
+          python3 -m venv /tmp/kl && /tmp/kl/bin/pip install -q klayout==0.30.12
+          PYTHON=/tmp/kl/bin/python PDK_ROOT="$PWD/equiv-pdk" bash formal/gds_equiv.sh runs/wokwi 2>&1 | tee gds-equiv.log
+
+      - name: Upload GDS read-back logs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: gds-equiv-logs
+          path: |
+            gds-equiv.log
+            formal/gds_equiv_build/*.log
+            formal/gds_equiv_build/equiv/*.log
