@@ -411,7 +411,7 @@ class Machine:
             ctx = Context()
             ctx.state = RUNNING if self.ctx_enable[k] else IDLE
             ctx.pc = self.entry_pc[k]
-            # r0-r3 = sh = tmr = lc = lr = Z = C = ish = 0, FIFO empty, min_lead 0xFFFF,
+            # r0-r5 = sh = tmr = lc = lr = Z = C = ish = 0, FIFO empty, min_lead 0xFFFF,
             # max_occupancy 0, wait_full 0, IRQ clear, mailboxes emptied: Context defaults.
             self.ctx[k] = ctx
         self.val = 0

@@ -10,12 +10,12 @@ workflow hardens against a fixed copy.
 - Repository: <https://github.com/IHP-GmbH/IHP-Open-PDK>
 - Commit: `2bbec755dc67ca3db0261c3d6163e15735d66710` (the revision tt-gds-action
   `ihp-cmos5l` installed when it was vendored; every file here is byte-identical to the
-  `ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram/` views of `89d42ee`, the ttihp27a flow's PDK,
-  checked 2026-12-15)
+  `ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram/` views of `89d42ee` and of `e73adb4`, the flow's PDK,
+  checked 2026-12-26)
 - Path: `ihp-sg13g2/libs.ref/sg13g2_sram/{gds,lef,lib,cdl,verilog}/`
 - At this commit `ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram` is a symlink to that
   directory: the CMOS5L PDK re-exports the SG13G2 macros.
-- Fetched 2026-10-04. No file was modified.
+- Fetched 2026-10-04. No file was modified. `*_gap.lef` is made from the LEF by [`open_gap.py`](../open_gap.py).
 
 ## Files (SHA-256)
 

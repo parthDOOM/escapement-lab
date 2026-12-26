@@ -174,12 +174,15 @@ formal: formal-quick formal-pdr
 # SKIP=1: skip each proof whose inputs (its .sby, the files it lists, the tools) match its
 # last PASS (formal/fcache.py); every skip is printed. For iterating, never for a release.
 SKIP_FLAG = $(if $(SKIP),--skip)
+# SHARD=K/N: the K-th of N shares of a target's proofs, dealt by their times in CI (formal/costs.json)
+SHARD_FLAG = $(if $(SHARD),--shard $(SHARD))
+PROOF_JOBS ?= 1
 
 # the unbounded core proof, one PDR task per assertion group, JOBS side by side.
 # FORMAL_HISTORY=FILE (an earlier FORMAL_JSON): a group that passed there is limited to 10x
 # its solver time (at least 600 s), so a proof that stops converging fails in minutes.
 formal-pdr:
-	cd formal && $(PYTHON) split_core.py $(SKIP_FLAG) --jobs $(JOBS) $(if $(FORMAL_TIMEOUT),--timeout $(FORMAL_TIMEOUT)) \
+	cd formal && $(PYTHON) split_core.py $(SKIP_FLAG) $(SHARD_FLAG) --jobs $(JOBS) $(if $(FORMAL_TIMEOUT),--timeout $(FORMAL_TIMEOUT)) \
 	  $(if $(FORMAL_JSON),--json $(abspath $(FORMAL_JSON))) $(if $(FORMAL_HISTORY),--history $(abspath $(FORMAL_HISTORY)))
 
 formal-quick: formal-bmc formal-props
@@ -188,12 +191,12 @@ formal-quick: formal-bmc formal-props
 # (formal/split_bmc.py, boolector), BMC_JOBS side by side: each solver can need about 2.5 GB
 BMC_JOBS ?= 1
 formal-bmc:
-	cd formal && $(PYTHON) split_bmc.py $(SKIP_FLAG) --jobs $(BMC_JOBS) $(if $(BMC_JSON),--json $(abspath $(BMC_JSON))) \
+	cd formal && $(PYTHON) split_bmc.py $(SKIP_FLAG) $(SHARD_FLAG) --jobs $(BMC_JOBS) $(if $(BMC_JSON),--json $(abspath $(BMC_JSON))) \
 	  $(if $(BMC_HISTORY),--history $(abspath $(BMC_HISTORY)))
 
 # each proof runs (fcache.py runs them all and fails if any fails)
 formal-props:
-	cd formal && $(PYTHON) fcache.py $(SKIP_FLAG) esc_core.sby:cover esc_core.sby:ahead esc_ctx.sby:kind esc_ctx.sby:cover esc_gate.sby:kind esc_gate.sby:cover esc_pins.sby:kind esc_pins.sby:cover \
+	cd formal && $(PYTHON) fcache.py $(SKIP_FLAG) $(SHARD_FLAG) --jobs $(PROOF_JOBS) esc_core.sby:cover esc_core.sby:ahead esc_ctx.sby:kind esc_ctx.sby:cover esc_gate.sby:kind esc_gate.sby:cover esc_pins.sby:kind esc_pins.sby:cover \
 	  esc_greg.sby esc_lreg.sby esc_host.sby esc_top.sby esc_line.sby:kind esc_mon.sby:kind esc_mon.sby:cover \
 	  esc_cap.sby:kind esc_cap.sby:cover \
 	  esc_core.sby:park esc_core.sby:park_cover esc_core.sby:isa_flow esc_core.sby:isa_regs esc_core.sby:isa_vals esc_core.sby:isa_time esc_core.sby:isa_head \
@@ -202,7 +205,7 @@ formal-props:
 	  esc_host_check.sby:kind esc_host_check.sby:kind_open esc_host_check.sby:cover esc_host_check.sby:cover_spec \
 	  esc_core.sby:tape esc_core.sby:tape_cover esc_tape_macro.sby:cover esc_core.sby:dg esc_core.sby:dg_cover
 
-# v2: the tripwire proof, the line unit bounded from reset (depth 40), and non-interference
+# v2: the tripwire proof, the line unit bounded from reset (depth 32), and non-interference
 # for live reload, by induction (kind) and bounded from reset (base); the tape macro (Y9,
 # bounded only), the tape path from reset (tape_bmc, about 2 minutes) and the digest from
 # reset (dg_bmc, about 9 minutes), and the monitor from reset (esc_mon bmc, about 3 minutes;
@@ -210,7 +213,7 @@ formal-props:
 # formal exports by field width (v3)
 formal-v2:
 	bash formal/export_widths.sh
-	cd formal && $(PYTHON) fcache.py $(SKIP_FLAG) esc_core.sby:tw esc_line.sby:bmc esc_cap.sby:bmc esc_ni_ind.sby:kind esc_ni_ind.sby:base \
+	cd formal && $(PYTHON) fcache.py $(SKIP_FLAG) $(SHARD_FLAG) --jobs $(PROOF_JOBS) esc_core.sby:tw esc_line.sby:bmc esc_cap.sby:bmc esc_ni_ind.sby:kind esc_ni_ind.sby:base \
 	  esc_under.sby:kind2 esc_under.sby:cover esc_under_ni.sby:kind esc_under_ni.sby:base esc_under_ni.sby:lu esc_under_ni.sby:lubase \
 	  esc_ni_units.sby:kind esc_ni_units.sby:base esc_tape_macro.sby:bmc esc_core.sby:tape_bmc esc_core.sby:dg_bmc \
 	  esc_mon.sby:bmc esc_core.sby:monh_bmc

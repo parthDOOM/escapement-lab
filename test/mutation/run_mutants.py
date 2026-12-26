@@ -69,8 +69,8 @@ MUTANTS = {
                        "to_logical(ctx_bank[k], pown[13*k +: 13]);",
                        "to_logical(1'b0, pown[13*k +: 13]);",
                        "bank B ownership checked against bank A pins"),
-    "b_fault_keeps_pins": ("esc_pins.v", "= pown[13*k +: 13] & {13{dead_k[k] | rs_k[k]}};",
-                           "= {5'd0, pown[13*k +: 8]} & {13{dead_k[k] | rs_k[k]}};",
+    "b_fault_keeps_pins": ("esc_pins.v", "= pown[13*k +: 13] & {13{dead_k[k] | rs_k[k] | (lu_pair",
+                           "= {5'd0, pown[13*k +: 8]} & {13{dead_k[k] | rs_k[k] | (lu_pair",
                            "a fault does not release the context's bank B pins"),
     "b_sync_missing": ("esc_pins.v", "s1 <= {ib_in, uio_in};", "s1 <= {5'd0, uio_in};",
                        "bank B inputs never reach the synchronisers"),
@@ -84,7 +84,7 @@ MUTANTS = {
                     "tape address ignores imm8"),
     "stt_ignores_outcome": ("esc_core.v", "(cm_ok & d_op[I_STT] & ~stt_mute)", "(commit_valid & d_op[I_STT] & ~stt_mute)",
                             "STT writes even when it faults (ILLEGAL/PC_RANGE)"),
-    "ldt_no_forward": ("esc_core.v", "(ld_v && ld_rd == 2'd0) ? tape_rdata : ", "",
+    "ldt_no_forward": ("esc_core.v", "(ld_v && ld_rd == 3'd0) ? tape_rdata : ", "",
                        "observation record of LDT r0 shows the stale value"),
     "ldt_wrong_ctx": ("esc_core.v", ".ld_we       (ld_v & (ld_ctx == gk[1:0]) & ~start)",
                       ".ld_we       (ld_v & (cctx == gk[1:0]) & ~start)",
@@ -178,7 +178,7 @@ MUTANTS = {
     "retire_not_suppressed": ("esc_ctx.v", "wire       ret_ok     = due & ~kill;",
                               "wire       ret_ok     = due;", "retirement at a fault edge"),
     # ---- v1.5 tests decided one cycle early
-    "due_one_late": ("esc_ctx.v", "wire [31:0] n_diff  = now_n - n_dl;", "wire [31:0] n_diff  = now - n_dl;",
+    "due_one_late": ("esc_ctx.v", "wire [31:0] n_diff  = now_n - n_dl;", "wire [31:0] n_diff  = now_n - 32'd1 - n_dl;",
                      "every event retires one tick after its deadline"),
     "due_wrong_head": ("esc_ctx.v", "case (head + {1'b0, due})\n      2'd0:    n_dl",
                        "case (head)\n      2'd0:    n_dl",
@@ -668,6 +668,36 @@ EXCLUDED = {
     "esc_line_const_076b9a52": "PROVED (exclusion audit, 2026-12-01, formal/xaudit/xaudit.sh line <id>, 19 s): the "
                                "line unit equals this mutant (prt resets to 1) at every output the "
                                "core reads, in esc_line_env.v's environment",
+    # version 4 campaign (lab run 51803896646, 2026-12-25), on lines version 4 wrote or changed. Eleven other survivors were test
+    # gaps, closed by test_v4_swap_calm, test_v4_pair_line_unit, test_v4_full_speed_settings, test_v4_registers_6_and_7
+    # (test/cosim) and test_reset_clears_config_and_keeps_memories (test/host)
+    "esc_core_const_fecd4ac3": "PROVED (2026-12-26, formal/xaudit/xaudit.sh core <id> lscorr, 301 s; `none` PROVED beside it): the "
+                               "core equals this mutant at every output the chip reads (esc_core_xm.v)",
+    "esc_core_const_4a2ff721": "PROVED (2026-12-26, formal/xaudit/xaudit.sh core <id> lscorr, 318 s): as esc_core_const_fecd4ac3",
+    "esc_core_const_25e7f5b8": "PROVED (2026-12-26, formal/xaudit/xaudit.sh core <id> lscorr, 335 s): as esc_core_const_fecd4ac3",
+    "esc_core_rel_113a0971": "PROVED (2026-12-26): ff_cm reaches only the first-fault record, and the record's own proof "
+                             "(formal/split_core.py ffrec: what section 8 calls for, at every edge) passes on this mutant",
+    "esc_core_bit_96024351": "PROVED (2026-12-26): the tape proof (Y1-Y9) (formal/esc_core.sby tape, k-induction) passes on this "
+                             "mutant, as on esc_core_bit_e2dd9694: the extra read changes only the macro's read register",
+    "esc_core_const_3582eab4": "cq reloads from dbg_sel_ctx at every edge while stopped, so its reset value lives one cycle (as "
+                               "esc_core_const_e2fc5716)",
+    "esc_core_const_375a2ddd": "the tripwire's mask names one pin more, so tw_flt is at most the original's, which is never set "
+                               "(proved: esc_core.sby tw)",
+    "esc_core_bit_0a9ff6c4": "the tripwire's mask is applied in more cases, so tw_flt is at most the original's, which is never set "
+                             "(proved: esc_core.sby tw)",
+    "escapement_host_const_7081ab1c": "ctx_start at reset lasts one cycle, in which ctx_enable is 0 (the same reset), and the core takes "
+                                      "a restart of an enabled context only (rs_want)",
+    "escapement_host_const_961cb771": "as escapement_host_const_4f254f37: dbg_ctx's reset value shows only in the word that 11-SEMANTICS "
+                                      "sec. 10 leaves undefined",
+    "esc_ctx_const_1b7ca694": "as esc_ctx_const_8ab6a6d1: head's reset value lives until START sets it, and with the FIFO empty every "
+                              "read of a slot is gated off by the count",
+    "esc_line_bit_72873718": "PROVED (2026-12-26): the kept state also loads in cycles that are not the lead's commit, and the understudy "
+                             "reads it only in the cycle after one: the proof that what it sees is what its lead saw a cycle before "
+                             "(formal/split_core.py book) passes on this mutant, and fails if the state is not kept while busy",
+    "esc_pins_bit_43ebd775": "PROVED (2026-12-26) in two halves: with the mutant planted the pin registers' enables still open in every "
+                             "cycle in which a value moves (formal/esc_gate.sby, 12 s), and a stopped chip still drives nothing "
+                             "(formal/split_core.py faulted, 4,957 s; 4,595 s without it). A gate left shut and a planted drive after a stop "
+                             "each fail their half",
 }
 
 

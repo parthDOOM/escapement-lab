@@ -1,41 +1,11 @@
-name: lab-v4-six-signoff
+name: lab-v4-six-310
 
-# Sign-off of the layout in layout/: chip tests and contracts on the routed netlist, with its delays at three corners.
+# The layout in layout/ (LibreLane 3.1.0): every contract run on the routed netlist, without delays and with its delays at three corners.
 on:
   push:
-    branches: ['lab/v4-six-signoff']
+    branches: ['lab/v4-six-310']
 
 jobs:
-  chip:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    strategy:
-      fail-fast: false
-      matrix:
-        t: ['chip', 'sdf:nom_slow_1p08V_125C', 'sdf:nom_typ_1p20V_25C', 'sdf:nom_fast_1p32V_m40C', 'test_nec_loopback_at_50_mhz_on_chip', 'test_nec_loopback_at_33_mhz_on_chip', 'test_vga_pong_on_chip', 'test_nec_loopback_on_chip', 'test_learned_nec_on_chip', 'test_two_banks_on_chip test_spi_target_mode0_on_chip test_spi_target_mode3_on_chip test_swd_on_chip']
-    steps:
-      - uses: actions/checkout@v6
-      - id: src                  # before the run: it writes files beside the sources
-        run: echo "hash=${{ hashFiles('src/**', 'test/**', 'sw/**', 'firmware/**', 'isa/**', 'contracts/**', 'packages/**', 'protocols/**', 'layout/**') }}" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/iverilog
-      - uses: actions/setup-python@v6
-        with: {python-version: '3.11'}
-      - run: pip install -r test/requirements.txt
-      - name: Standard-cell models at the pinned PDK commit
-        run: |
-          git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK pdk
-          git -C pdk sparse-checkout set --no-cone /ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/ /ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/
-          git -C pdk checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
-      - name: The routed netlist and its delays
-        run: |
-          (cd layout && sha256sum -c SHA256) && mkdir sdf
-          gunzip -c layout/gate_level_netlist.v.gz > sdf/gate_level_netlist.v
-          for c in nom_slow_1p08V_125C nom_typ_1p20V_25C nom_fast_1p32V_m40C; do gunzip -c layout/$c.sdf.gz > sdf/tt_um_escapement__$c.sdf; done
-      - name: Tests on the routed netlist
-        env:
-          PDK_ROOT: ${{ github.workspace }}/pdk
-        run: for t in ${{ matrix.t }}; do bash lab/gl.sh $t || exit 1; done
-
   sdf-slow:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -55,7 +25,7 @@ jobs:
         run: |
           git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK pdk
           git -C pdk sparse-checkout set --no-cone /ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/ /ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/
-          git -C pdk checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+          git -C pdk checkout -q e73adb4045731ddec21634146d536380057f6a26
       - name: The routed netlist and its delays
         run: |
           (cd layout && sha256sum -c SHA256) && mkdir sdf
@@ -93,7 +63,7 @@ jobs:
         run: |
           git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK pdk
           git -C pdk sparse-checkout set --no-cone /ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/ /ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/
-          git -C pdk checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+          git -C pdk checkout -q e73adb4045731ddec21634146d536380057f6a26
       - name: The routed netlist and its delays
         run: |
           (cd layout && sha256sum -c SHA256) && mkdir sdf
@@ -131,7 +101,7 @@ jobs:
         run: |
           git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK pdk
           git -C pdk sparse-checkout set --no-cone /ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/ /ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/
-          git -C pdk checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+          git -C pdk checkout -q e73adb4045731ddec21634146d536380057f6a26
       - name: The routed netlist and its delays
         run: |
           (cd layout && sha256sum -c SHA256) && mkdir sdf
@@ -169,7 +139,7 @@ jobs:
         run: |
           git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK pdk
           git -C pdk sparse-checkout set --no-cone /ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/ /ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/
-          git -C pdk checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+          git -C pdk checkout -q e73adb4045731ddec21634146d536380057f6a26
       - name: The routed netlist and its delays
         run: |
           (cd layout && sha256sum -c SHA256) && mkdir sdf

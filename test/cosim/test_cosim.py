@@ -249,6 +249,9 @@ async def run_rtl(dut, image, board, n_cycles, host=None, board_b=no_board_b, ta
         dut.ib_in.value = cur >> 8
         dut.pin_h.value = half(t, before, cur) & 0x1FFF if half else before
         before = cur
+    if settle:                                    # the first stopped cycle: only a staged record's drain takes the tape (6.5)
+        busy, drain = int(dut.tape_busy.value), int(dut.u_core.cap_drain.value)
+        assert busy == drain, f"the tape port is held after the stop at {n_cycles - 1}"
     for _ in range(settle):
         await FallingEdge(dut.clk)
     # Now in cycle n_cycles: state after E_(n_cycles-1).
@@ -803,8 +806,10 @@ async def under_one(dut, name, image, n, factory, events, host=lambda: None, bb=
         m.run(1, stop_when_idle=False)
     if host_r:
         host_r.drain = ()
+    stopped = ev_i.stop_at is not None and ev_i.stop_at < n
+    n = len(m.pins) if stopped else n
     _, rtl_commits, rtl_pins, rtl_final = await run_rtl(dut, image, board_r, n, host_r, bb_r or no_board_b,
-                                                        events=ev_r)
+                                                        events=ev_r, settle=8 if stopped else 0)
     errs = compare(name, image, m, rtl_commits, rtl_pins, rtl_final, dut._log)
     if ev_i.popped != ev_r.popped:
         errs.append(f"host pops differ: ISS {ev_i.popped[:3]} RTL {ev_r.popped[:3]}")
@@ -973,6 +978,147 @@ async def test_v4_swap(dut):
             failures.append(f"case {case}: count {m.tape[0]}, driver {m.driver}{', mismatch' if errs else ''}")
     assert not failures, failures
     assert swapped > 10, swapped
+
+
+@cocotb.test()
+async def test_v4_swap_calm(dut):
+    """4.0: a swap comes in the first quiet window of a loop of any calm instruction (9.1), each in a loop of its own, and never in
+    one of an instruction that acts outside its context."""
+    from escasm import understudy
+    cocotb.start_soon(Clock(dut.clk, 40, unit="ns").start())
+    failures = []
+    calm = {op: f"{op} {args}".strip() for op, args in {
+        "NOP": "", "MOV": "r0, r1", "MOVI": "r0, 5", "MOVHI": "r0, 5", "ADD": "r0, r1", "SUB": "r0, r1", "AND": "r0, r1", "OR": "r0, r1",
+        "XOR": "r0, r1", "CMP": "r0, r1", "TSTI": "r0, 1", "SHL": "r0, 1", "SHR": "r0, 1", "ADDI": "r0, 1", "CMPI": "r0, 1", "LDSH": "r0",
+        "STSH": "r0", "LDLC": "3", "RDTIME": "r0", "SETT": "r0", "ADDT": "1", "ADDTR": "r1", "WAITT": "", "GETP": "r0", "RXREADY": "",
+        "TXREADY": ""}.items()}
+    loops = {op: "m:" + f" {x}\n" * 8 + " JMP m\n" for op, x in calm.items()}
+    loops.update({"JMP": "m: JMP m\n", "JZ": "m: CMP r0, r0\nw: JZ w\n JMP m\n", "JNZ": "m: CMPI r0, 1\nw: JNZ w\n JMP m\n",
+                  "JC": "m: MOVI r0, 1\n SHR r0, 1\nw: JC w\n JMP m\n", "JNC": "m: SHR r0, 1\nw: JNC w\n JMP m\n",
+                  "DJNZ": "m: LDLC 60000\nw: DJNZ w\n JMP m\n", "CALL": "m: CALL f\n JMP m\nf: RET\n"})
+    acts = {"STT": "m: STT r2, r3, 0\n JMP m\n", "LDT": "m: LDT r2, r3, 0\n JMP m\n", "EMIT": " ADDT 24\nm: ADDT 12\n EMIT 1, 1, 1\n JMP m\n"}
+    for i, (op, src) in enumerate([*loops.items(), *acts.items()]):
+        p = i & 1
+        image = understudy(assemble(f".entry {2 * p}, b\n.own 0, {2 * p}\nb: NOP\n{src}"))
+        errs, m = await under_one(dut, f"swap in {op}", image, 260, lambda: ((lambda t, o, oe: 0), None), dict(swaps={90: (p, 0, False)}))
+        if errs or m.driver[p] != (op in loops):
+            failures.append(f"{op}: driver {m.driver}{', mismatch' if errs else ''}")
+    assert not failures, failures
+
+
+@cocotb.test()
+async def test_v4_pair_line_unit(dut):
+    """4.0: a pair on the line unit whose understudy carries on alone, sending and then halting; a HALT that cancels an armed
+    receiver (6.6), of the pair or of an understudy left alone, so that what comes on the line later is not received; two builds that
+    ask the same but give their packet deadlines two ticks apart, which is a difference (9.1); another pair that differs in nothing;
+    a pin driven at each tick around the one at which the unit is taken; and a five-word configuration, whose last word the unit
+    books for the understudy too."""
+    cocotb.start_soon(Clock(dut.clk, 40, unit="ns").start())
+    failures = []
+
+    def sender(p, name, wait):
+        return (f"{name}: MOVI r0, 0xF0\n MOVHI r0, 0x3000\n LINE r0\n RDTIME r2\n ADDI r2, {wait}\n SETT r2\n MOVI r0, {16 | 24 << 8}\n SEND r0\n"
+                f" RDTIME r2\n ADDI r2, 900\n SETT r2\n GETL r1\n WAITT\n HALT\n")
+
+    cfg = f".tape 0xF0, {0x5A000000 | 1 << 20 | 1 << 18}, {16 | 8 << 20}, {0x8005 | 1 << 16}\n.tape 16, 0x12345678\n"
+    for p in (0, 1):
+        q = 1 - p
+        other = f".entry {2 * q}, o\n.entry {2 * q + 1}, o\n.own 5, {2 * q}\no: ADDT 40\n EMIT 0x20, 0x20, 0x20\n WAITT\n ADDT 40\n EMIT 0x20, 0, 0x20\n WAITT\n JMP o\n"
+        one = assemble(f".entry {2 * p}, m\n.entry {2 * p + 1}, m\n.own 0, {2 * p}\n{cfg}{other}{sender(p, 'm', 200)}")
+        one.ctx_under = [True, True]
+        for at in (30, 150, 230, 400, 700):
+            errs, m = await under_one(dut, f"pair {p}, lead stopped at {at}", one, 1700, lambda: ((lambda t, o, oe: 0), None),
+                                      dict(cstop={at: 1 << 2 * p}))
+            if errs or m.differ != [False, False] or m.ff.valid:
+                failures.append(f"pair {p}, lead stopped at {at}: differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
+        errs, m = await under_one(dut, f"pair {p}, whole", one, 1700, lambda: ((lambda t, o, oe: 0), None), {})
+        if errs or m.differ != [False, False] or m.ff.valid:
+            failures.append(f"pair {p}, whole: differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
+        for at in range(20, 60):                                    # a STOP at each edge while the pair asks for the unit
+            errs, m = await under_one(dut, f"pair {p}, stopped at {at}", one, 90, lambda: ((lambda t, o, oe: 0), None), dict(stop_at=at))
+            if errs:
+                failures.append(f"pair {p}, stopped at {at}: mismatch")
+        for at in range(10, 50):                                    # a pin the unit is about to claim is driven at each tick around it
+            early = assemble(f".entry {2 * p}, m\n.entry {2 * p + 1}, m\n.own 0, {2 * p}\n{cfg}"
+                             f"m: ADDT {at}\n EMIT 1, 1, 1\n MOVI r0, 0xF0\n MOVHI r0, 0x3000\n LINE r0\nend: JMP end\n")
+            early.ctx_under = [p == 0, p == 1]
+            errs, m = await under_one(dut, f"pair {p}, pin driven at {at}", early, 90, lambda: ((lambda t, o, oe: 0), None), {})
+            if errs or m.differ != [False, False]:
+                failures.append(f"pair {p}, pin driven at {at}: differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
+        wide = ".tape 0xF0, 0x55130A08, 2, 0x02071DB7, 0x1009, 0xE04C1\n.tape 16, 0x12345678\n"      # five words: eth_tx's (CRC-32)
+        frame = assemble(f".entry {2 * p}, m\n.entry {2 * p + 1}, m\n.own 0, {2 * p}\n.own 1, {2 * p}\n{wide}{sender(p, 'm', 200)}")
+        frame.ctx_under = [p == 0, p == 1]
+        for at in (None, 150, 300):
+            errs, m = await under_one(dut, f"pair {p}, five-word configuration, lead stopped at {at}", frame, 1500, lambda: ((lambda t, o, oe: 0), None),
+                                      dict(cstop={at: 1 << 2 * p} if at else {}))
+            sent = sum(x["uio_oe"] & 3 == 3 for x in m.pins)
+            if errs or m.differ != [False, False] or m.ff.valid or sent < 100:
+                failures.append(f"pair {p}, five-word configuration, lead stopped at {at}: {sent}, differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
+        for nops in range(5):                                       # ... and tape accesses while the unit reads those words
+            busy = assemble(f".entry {2 * p}, m\n.entry {2 * p + 1}, m\n.own 0, {2 * p}\n.own 1, {2 * p}\n{wide}m: MOVI r0, 0xF0\n MOVHI r0, 0x3000\n"
+                            f" MOVI r2, 16\n LINE r0\n" + " NOP\n" * nops + " LDT r1, r2, 0\n STT r1, r2, 1\n" * 5 + "end: JMP end\n")
+            busy.ctx_under = [p == 0, p == 1]
+            errs, m = await under_one(dut, f"pair {p}, tape accesses {nops} after the LINE", busy, 200, lambda: ((lambda t, o, oe: 0), None), {})
+            if errs or m.differ != [False, False] or m.ff.valid:
+                failures.append(f"pair {p}, tape accesses {nops} after the LINE: differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
+        two = assemble(f".entry {2 * p}, k\n.entry {2 * p + 1}, u\n.own 0, {2 * p}\n{cfg}{sender(p, 'k', 200)}{sender(p, 'u', 202)}")
+        two.ctx_under = [p == 0, p == 1]
+        errs, m = await under_one(dut, f"pair {p}, two deadlines", two, 1700, lambda: ((lambda t, o, oe: 0), None), {})
+        if errs or not m.differ[p]:
+            failures.append(f"pair {p}, two deadlines: differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
+        listen = assemble(f".entry {2 * p}, m\n.entry {2 * p + 1}, m\n.own 0, {2 * p}\n.tape 0xF0, 0, {16 | 8 << 20}, 0\n.tape 32, 1, 2, 3, 4\n"
+                          f"m: MOVI r0, 0xF0\n MOVHI r0, 0x3000\n LINE r0\n MOVI r0, {32 | 4 << 8}\n MOVHI r0, 0x1000\n LINE r0\n"
+                          f" ADDT 500\n WAITT\n HALT\n")
+        listen.ctx_under = [p == 0, p == 1]
+        for at in (None, 200, 480):
+            for quiet in (900, 300):                                # the line starts after the HALT, or before it
+                errs, m = await under_one(dut, f"pair {p}, receiver, lead stopped at {at}", listen, 1700,
+                                          lambda: ((lambda t, o, oe: int(t < quiet or (t - quiet) // 16 % 3 == 2)), None),
+                                          dict(cstop={at: 1 << 2 * p} if at else {}))
+                if errs or m.ff.valid or (m.tape[32] != 1) != (quiet == 300):
+                    failures.append(f"pair {p}, receiver, lead stopped at {at}, line from {quiet}: {m.tape[32]:#x}, {m.ff}{', mismatch' if errs else ''}")
+    assert not failures, failures
+
+
+@cocotb.test()
+async def test_v4_full_speed_settings(dut):
+    """Full-speed receive (rxs = 3) takes one setting of its timer and coding (6.6): that one, and every field of it one off."""
+    cocotb.start_soon(Clock(dut.clk, 40, unit="ns").start())
+    good, failures, refused = (0x801A6E08, 0x00200002, 0x02270000, 0x00001801, 0x00608005), [], 0
+    changes = [(0, 0), *((1, 1 << b) for b in (0, 1, 2, 12, 15, 20, 21, 31)), *((3, 1 << b) for b in (0, 1, 2, 19)), (0, 1 << 10)]
+    for word, flip in changes:
+        cfg = [w ^ (flip if i == word else 0) for i, w in enumerate(good)]
+        image = assemble(f".entry 0, m\n.own 0, 0\n.own 1, 0\n.tape 0xF0, {', '.join(map(hex, cfg))}\n"
+                         f"m: MOVI r0, 0xF0\n MOVHI r0, 0x3000\n LINE r0\n ADDT 200\n WAITT\nend: JMP end\n")
+        errs, m = await under_one(dut, f"word {word} ^ {flip:#x}", image, 300, lambda: ((lambda t, o, oe: 1), None), {})
+        refused += m.ff.valid
+        if errs or (not flip and m.ff.valid):
+            failures.append(f"word {word} ^ {flip:#x}: {m.ff}{', mismatch' if errs else ''}")
+    assert not failures, failures
+    assert refused >= 9, refused
+
+
+@cocotb.test()
+async def test_v4_registers_6_and_7(dut):
+    """4.0: a register field that names 6 or 7 is ILLEGAL (7), in every field of every instruction that has one."""
+    from escasm import load_isa
+    cocotb.start_soon(Clock(dut.clk, 40, unit="ns").start())
+    isa, failures, tried = load_isa(), [], 0
+    for op in isa.by_name.values():
+        for field, bits in op.fields.items():
+            if len(bits) < 3:                                    # (a register field: two bits, and the high one apart)
+                continue
+            msb, lsb, high = bits
+            for reg in (5, 6, 7):
+                image = assemble(".entry 0, m\n.own 0, 0\nm: ADDT 100\n NOP\n HALT\n")
+                image.words[image.symbols["m"] + 1] = op.op << 24 | (reg & 3) << lsb | (reg >> 2) << high
+                errs, m = await under_one(dut, f"{op.name} {field} = r{reg}", image, 40, lambda: ((lambda t, o, oe: 0), None), {})
+                illegal = m.ff.valid and m.ff.cause == isa.fault_causes["ILLEGAL"]
+                tried += 1
+                if errs or illegal != (reg > 5):
+                    failures.append(f"{op.name} {field} = r{reg}: {m.ff}{', mismatch' if errs else ''}")
+    assert not failures, failures
+    assert tried > 100, tried
 
 
 @cocotb.test()

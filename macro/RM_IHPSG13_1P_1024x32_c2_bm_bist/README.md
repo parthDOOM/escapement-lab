@@ -6,9 +6,10 @@ pages in one macro (`u_sram.sram`, src/escapement_sram_big.v; D-50). Vendored as
 ## Source
 
 - The ttihp27a flow's PDK as installed by ciel: ihp-sg13 version
-  `89d42ee6d2fd9b50b86a1aada6fee6673c3e6008`, `ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram/`.
+  `89d42ee6d2fd9b50b86a1aada6fee6673c3e6008`, `ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram/`. The views at
+  `e73adb4`, the flow's PDK since 26 December, are byte-identical.
   Its 256x32 views are byte-identical to the vendored 256x32 (from `2bbec755`).
-- Fetched 2026-11-12. No file was modified. The `.v` wrapper uses the 256x32 directory's
+- Fetched 2026-11-12. No file was modified. `*_gap.lef` is made from the LEF by [`open_gap.py`](../open_gap.py). The `.v` wrapper uses the 256x32 directory's
   `RM_IHPSG13_1P_core_behavioral_bm_bist.v` (compile with `-DFUNCTIONAL`).
 
 ## Files (SHA-256)

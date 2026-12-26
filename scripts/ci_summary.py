@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Add one check's result to a CI summary file (JSON), for the results page on the site.
 
-    ci_summary.py SUMMARY formal FORMAL_DIR [SPLIT_JSON]
-    ci_summary.py SUMMARY bmc    BMC_JSON
+    ci_summary.py SUMMARY formal FORMAL_DIR [SPLIT_JSON...]     (split_core.py --json, one a share)
+    ci_summary.py SUMMARY bmc    BMC_JSON...                    (split_bmc.py --json, one a share)
     ci_summary.py SUMMARY junit  NAME FILE.xml...
     ci_summary.py SUMMARY cert   LOG
     ci_summary.py SUMMARY equiv  LOG
@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 
 # formal-props' SymbiYosys tasks, by output directory (the bounded core check is formal-bmc's,
-# split per assertion group in a job of its own: mode bmc)
+# split per assertion group: mode bmc)
 QUICK = [
     ("esc_core_cover", "Core cover: each property's precondition is reachable"),
     ("esc_core_ahead", "B1-B9 values registered a cycle early (k-induction)"),
@@ -95,16 +95,16 @@ def status_of(d: Path):
 def formal(args):
     root = Path(args[0])
     items = [{"name": label, "status": status_of(root / d), "secs": secs_of(root / d)} for d, label in QUICK]
-    split = Path(args[1]) if len(args) > 1 else None
     n_core = 0
-    if split and split.exists():
+    for split in [Path(a) for a in args[1:]] or [None]:
+        if not split or not split.exists():
+            items.append({"name": "Core, unbounded (PDR)" + (f": {split.name}" if split else ""), "status": "NOT RUN", "secs": None})
+            continue
         for t in json.loads(split.read_text())["tasks"]:
             where = t["where"][0] + (f" and {len(t['where']) - 1} more" if len(t["where"]) > 1 else "")
             items.append({"name": f"Core, unbounded (PDR): {where}", "status": t["status"], "secs": t["secs"],
                           "text": t["text"]})
             n_core += 1
-    else:
-        items.append({"name": "Core, unbounded (PDR)", "status": "NOT RUN", "secs": None})
     ok = sum(i["status"] == "PASS" for i in items)
     detail = f"{ok} of {len(items)} tasks pass; {n_core} unbounded core proof tasks"
     return {"name": "Formal proofs", "status": "pass" if ok == len(items) else "fail", "detail": detail,
@@ -113,8 +113,10 @@ def formal(args):
 
 def bmc(args):
     """formal/split_bmc.py --json: one task per assertion group, bounded from reset."""
-    res = json.loads(Path(args[0]).read_text())
-    tasks = res["tasks"]
+    shares = [json.loads(Path(a).read_text()) for a in args]      # (a share's file missing: no result)
+    res = shares[0]
+    assert all((s["depth"], s["engine"]) == (res["depth"], res["engine"]) for s in shares)
+    tasks = [t for s in shares for t in s["tasks"]]
     items = [{"name": f"Core, bounded: {t['where'][0]}" + (f" and {len(t['where']) - 1} more"
                                                          if len(t["where"]) > 1 else ""),
               "status": "cached" if t["status"] == "SKIP" else t["status"],
