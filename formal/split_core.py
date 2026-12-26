@@ -65,7 +65,7 @@ ENGINES = {"faulted": "aiger rIC3 -e ic3", "R2": "aiger rIC3 -e ic3"}
 # group assumed, so together they hold in every reachable state. The file adds the facts esc_core.v
 # does not assert, before endmodule in the task's copy of the core, and they are proved with the group.
 # (a tag that ends a line, or a lemma-group's name)
-LEMMAS = {"R1": "esc_core_R1.vh", "book": "esc_core_book.vh"}
+LEMMAS = {"R1": "esc_core_R1.vh", "book": "esc_core_book.vh", "ffrec": "esc_core_ffrec.vh"}
 # (Two such groups must not assume each other: at one step each would hold only because the other is assumed. So the
 # assertions of the other groups with lemmas are left out of each one's task, not assumed.)
 LEMMA_ENGINE, LEMMA_DEPTH = "smtbmc yices", 4

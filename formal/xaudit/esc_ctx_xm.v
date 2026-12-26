@@ -18,7 +18,7 @@ module esc_ctx_xm (
     input wire        cm_ok, cm_waitfull, fault,
     input wire        w_rd_we, w_z_we, w_z, w_c_we, w_c, w_sh_we, w_lc_we, w_tmr_we, w_lr_we,
     input wire        w_halt, w_irq, w_geti, w_push, w_rx_pop, w_tx_push,
-    input wire [1:0]  w_rd_idx,
+    input wire [2:0]  w_rd_idx,
     input wire [31:0] w_rd_data, w_sh, w_tmr, w_tx_data,
     input wire [15:0] w_lc, w_lead16,
     input wire [8:0]  w_pc, w_lr,
@@ -27,8 +27,9 @@ module esc_ctx_xm (
     input wire        h_rx_push, h_tx_pop, h_irq_clear,
     input wire [31:0] h_rx_data,
     input wire        ld_we,
-    input wire [1:0]  ld_idx,
+    input wire [2:0]  ld_idx,
     input wire [31:0] ld_data,
+    input wire [2:0]  rd_a, rd_b, rd_d,
     input wire [7:0]  owned
 );
   reg        run;
@@ -49,6 +50,11 @@ module esc_ctx_xm (
   wire [31:0] o_r1_g, o_r1_m;
   wire [31:0] o_r2_g, o_r2_m;
   wire [31:0] o_r3_g, o_r3_m;
+  wire [31:0] o_r4_g, o_r4_m;
+  wire [31:0] o_r5_g, o_r5_m;
+  wire [31:0] o_opa_g, o_opa_m;
+  wire [31:0] o_opb_g, o_opb_m;
+  wire [31:0] o_opd_g, o_opd_m;
   wire [31:0] o_sh_g, o_sh_m;
   wire [15:0] o_lc_g, o_lc_m;
   wire [31:0] o_tmr_g, o_tmr_m;
@@ -81,7 +87,7 @@ module esc_ctx_xm (
   wire [0:0] o_line_ret_g, o_line_ret_m;
   esc_ctx gold (
       .clk(clk), .rst_n(rst_n), .start_i(start), .stop_i(stop & ~start), .run(run), .start_tmr(f_start_tmr),
-      .now(now), .now_n(now + 32'd1), .sync(sync), .cfg_enable(cfg_enable), .cfg_entry_pc(cfg_entry_pc),
+      .now_n(now + 32'd1), .sync(sync), .cfg_enable(cfg_enable), .cfg_entry_pc(cfg_entry_pc),
       .cm_ok(cm_ok), .cm_waitfull(cm_waitfull), .fault(fault),
       .w_rd_we(w_rd_we), .w_rd_idx(w_rd_idx), .w_rd_data(w_rd_data), .w_z_we(w_z_we),
       .w_z(w_z), .w_c_we(w_c_we), .w_c(w_c), .w_sh_we(w_sh_we), .w_sh(w_sh),
@@ -98,6 +104,12 @@ module esc_ctx_xm (
       .o_r1(o_r1_g),
       .o_r2(o_r2_g),
       .o_r3(o_r3_g),
+      .o_r4(o_r4_g),
+      .o_r5(o_r5_g),
+      .rd_a(rd_a), .rd_b(rd_b), .rd_d(rd_d),
+      .o_opa(o_opa_g),
+      .o_opb(o_opb_g),
+      .o_opd(o_opd_g),
       .o_sh(o_sh_g),
       .o_lc(o_lc_g),
       .o_tmr(o_tmr_g),
@@ -130,7 +142,7 @@ module esc_ctx_xm (
       .o_line_ret(o_line_ret_g));
   esc_ctx_m mut (
       .clk(clk), .rst_n(rst_n), .start_i(start), .stop_i(stop & ~start), .run(run), .start_tmr(f_start_tmr),
-      .now(now), .now_n(now + 32'd1), .sync(sync), .cfg_enable(cfg_enable), .cfg_entry_pc(cfg_entry_pc),
+      .now_n(now + 32'd1), .sync(sync), .cfg_enable(cfg_enable), .cfg_entry_pc(cfg_entry_pc),
       .cm_ok(cm_ok), .cm_waitfull(cm_waitfull), .fault(fault),
       .w_rd_we(w_rd_we), .w_rd_idx(w_rd_idx), .w_rd_data(w_rd_data), .w_z_we(w_z_we),
       .w_z(w_z), .w_c_we(w_c_we), .w_c(w_c), .w_sh_we(w_sh_we), .w_sh(w_sh),
@@ -147,6 +159,12 @@ module esc_ctx_xm (
       .o_r1(o_r1_m),
       .o_r2(o_r2_m),
       .o_r3(o_r3_m),
+      .o_r4(o_r4_m),
+      .o_r5(o_r5_m),
+      .rd_a(rd_a), .rd_b(rd_b), .rd_d(rd_d),
+      .o_opa(o_opa_m),
+      .o_opb(o_opb_m),
+      .o_opd(o_opd_m),
       .o_sh(o_sh_m),
       .o_lc(o_lc_m),
       .o_tmr(o_tmr_m),
@@ -210,6 +228,9 @@ module esc_ctx_xm (
     assert (o_r1_g == o_r1_m);
     assert (o_r2_g == o_r2_m);
     assert (o_r3_g == o_r3_m);
+    assert (o_r4_g == o_r4_m);
+    assert (o_r5_g == o_r5_m);
+    assert (o_opa_g == o_opa_m && o_opb_g == o_opb_m && o_opd_g == o_opd_m);
     assert (o_sh_g == o_sh_m);
     assert (o_lc_g == o_lc_m);
     assert (o_tmr_g == o_tmr_m);

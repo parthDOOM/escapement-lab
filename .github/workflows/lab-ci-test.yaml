@@ -2,7 +2,7 @@ name: lab-ci-test
 
 on:
   push:
-    branches: ['lab/v4-six-ci']
+    branches: ['lab/v4-six-ci2']
 
 jobs:
   # Does this push change anything but documentation (D-71)? On master every push runs both

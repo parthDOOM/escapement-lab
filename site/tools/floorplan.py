@@ -24,7 +24,7 @@ BIN_UM = 5.0
 SKIP = re.compile(r"^(FILLER|TAP|PHY|DECAP|ANTENNA|u_art)|fill|decap|tap|antenna", re.I)
 
 BLOCKS = [  # key, label, colour, what it is
-    ("ctx0", "Context 0", "#e0a43a", "registers, queue, checker and mailboxes of context 0"),
+    ("ctx0", "Context 0", "#e0a43a", "registers, queue and mailboxes of context 0"),
     ("ctx1", "Context 1", "#4fb3a9", "the same for context 1"),
     ("ctx2", "Context 2", "#8c7ae6", "the same for context 2"),
     ("ctx3", "Context 3", "#e0675a", "the same for context 3"),

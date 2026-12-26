@@ -43,7 +43,7 @@ unknown inputs. Time points tracked in one DBM, all in ticks:
 
     now  the commit tick of the instruction about to execute
     tmr  the deadline register
-    r0..r3 when they hold a time (RDTIME, ADDI/MOV/ADD of one; SUB of two -> constant)
+    r0..r5 when they hold a time (RDTIME, ADDI/MOV/ADD of one; SUB of two -> constant)
     f0..f3 queued deadlines (the FIFO is a queue of these, oldest first)
 
 Each committing instruction moves `now` by exactly 4, or by 2 in a paired context (4 after
