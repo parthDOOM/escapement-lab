@@ -249,6 +249,9 @@ async def run_rtl(dut, image, board, n_cycles, host=None, board_b=no_board_b, ta
         dut.ib_in.value = cur >> 8
         dut.pin_h.value = half(t, before, cur) & 0x1FFF if half else before
         before = cur
+    if settle:                                    # the first stopped cycle: only a staged record's drain takes the tape (6.5)
+        busy, drain = int(dut.tape_busy.value), int(dut.u_core.cap_drain.value)
+        assert busy == drain, f"the tape port is held after the stop at {n_cycles - 1}"
     for _ in range(settle):
         await FallingEdge(dut.clk)
     # Now in cycle n_cycles: state after E_(n_cycles-1).
@@ -803,8 +806,10 @@ async def under_one(dut, name, image, n, factory, events, host=lambda: None, bb=
         m.run(1, stop_when_idle=False)
     if host_r:
         host_r.drain = ()
+    stopped = ev_i.stop_at is not None and ev_i.stop_at < n
+    n = len(m.pins) if stopped else n
     _, rtl_commits, rtl_pins, rtl_final = await run_rtl(dut, image, board_r, n, host_r, bb_r or no_board_b,
-                                                        events=ev_r)
+                                                        events=ev_r, settle=8 if stopped else 0)
     errs = compare(name, image, m, rtl_commits, rtl_pins, rtl_final, dut._log)
     if ev_i.popped != ev_r.popped:
         errs.append(f"host pops differ: ISS {ev_i.popped[:3]} RTL {ev_r.popped[:3]}")
@@ -1005,7 +1010,8 @@ async def test_v4_swap_calm(dut):
 async def test_v4_pair_line_unit(dut):
     """4.0: a pair on the line unit whose understudy carries on alone, sending and then halting; a HALT that cancels an armed
     receiver (6.6), of the pair or of an understudy left alone, so that what comes on the line later is not received; two builds that
-    ask the same but give their packet deadlines two ticks apart, which is a difference (9.1); and another pair that differs in nothing."""
+    ask the same but give their packet deadlines two ticks apart, which is a difference (9.1); another pair that differs in nothing;
+    and a pin driven at each tick around the one at which the unit is taken."""
     cocotb.start_soon(Clock(dut.clk, 40, unit="ns").start())
     failures = []
 
@@ -1027,6 +1033,17 @@ async def test_v4_pair_line_unit(dut):
         errs, m = await under_one(dut, f"pair {p}, whole", one, 1700, lambda: ((lambda t, o, oe: 0), None), {})
         if errs or m.differ != [False, False] or m.ff.valid:
             failures.append(f"pair {p}, whole: differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
+        for at in range(20, 60):                                    # a STOP at each edge while the pair asks for the unit
+            errs, m = await under_one(dut, f"pair {p}, stopped at {at}", one, 90, lambda: ((lambda t, o, oe: 0), None), dict(stop_at=at))
+            if errs:
+                failures.append(f"pair {p}, stopped at {at}: mismatch")
+        for at in range(10, 50):                                    # a pin the unit is about to claim is driven at each tick around it
+            early = assemble(f".entry {2 * p}, m\n.entry {2 * p + 1}, m\n.own 0, {2 * p}\n{cfg}"
+                             f"m: ADDT {at}\n EMIT 1, 1, 1\n MOVI r0, 0xF0\n MOVHI r0, 0x3000\n LINE r0\nend: JMP end\n")
+            early.ctx_under = [p == 0, p == 1]
+            errs, m = await under_one(dut, f"pair {p}, pin driven at {at}", early, 90, lambda: ((lambda t, o, oe: 0), None), {})
+            if errs or m.differ != [False, False]:
+                failures.append(f"pair {p}, pin driven at {at}: differ {m.differ}, {m.ff}{', mismatch' if errs else ''}")
         two = assemble(f".entry {2 * p}, k\n.entry {2 * p + 1}, u\n.own 0, {2 * p}\n{cfg}{sender(p, 'k', 200)}{sender(p, 'u', 202)}")
         two.ctx_under = [p == 0, p == 1]
         errs, m = await under_one(dut, f"pair {p}, two deadlines", two, 1700, lambda: ((lambda t, o, oe: 0), None), {})

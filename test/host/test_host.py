@@ -482,18 +482,20 @@ async def test_tape_read_stale_first_word(dut):
 async def test_reset_clears_config_and_keeps_memories(dut):
     """sec. 9: a reset clears the configuration, fires no strobe, starts nothing, and writes
     no memory word: the program store and the tape keep what was loaded before it."""
-    host, _, pulses = await setup(dut)
+    host, spi, pulses = await setup(dut)
     imem = [(0x9E3779B9 * (i + 3)) & 0xFFFFFFFF for i in range(8)]
     tape = [(0x85EBCA6B * (i + 5)) & 0xFFFFFFFF for i in range(8)]
     await host.write_imem(0, imem)
     await host.write_tape(0, tape)
-    await host.write_cfg(0b1111, 0x44332211, 0x1FFF, 0x3FFFFFF, 0xFF, 0b1111, 0b1111)
+    await spi.xfer(bytes((0x12,)) + bytes((0xFF,) * 15))           # every configuration bit set
+    config = ("ctx_enable", "entry_pcs", "pin_owned", "pin_owner", "pin_od", "ctx_bank", "ctx_pair", "ctx_page", "ctx_span", "ctx_under")
+    assert all(int(getattr(dut, s).value) for s in config)
     seen = (pulses.start, pulses.stop, len(pulses.irq_clear), len(pulses.push), len(pulses.pop))
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 8)
-    for s in ("ctx_enable", "entry_pcs", "pin_owned", "pin_owner", "pin_od", "ctx_bank", "ctx_pair"):
+    for s in config:
         assert int(getattr(dut, s).value) == 0, s
     assert (pulses.start, pulses.stop, len(pulses.irq_clear), len(pulses.push), len(pulses.pop)) == seen
     s = await host.status()
