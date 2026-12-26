@@ -1,0 +1,38 @@
+name: lab-v4-mut
+
+# The planted faults that had no result when run 51803896646's shards reached the time limit (lab/mutants.txt), six a job.
+on:
+  push:
+    branches: ['lab/v4-six-mut']
+
+jobs:
+  mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/oss-cad-suite
+        with: {tools: yosys yosys-abc}
+      - uses: ./.github/actions/iverilog
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install -r test/requirements.txt
+      - name: Standard-cell liberty and models at the pinned PDK commit
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK pdk
+          cd pdk
+          git sparse-checkout set --no-cone '/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/' '/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/'
+          git checkout -q 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+      - name: Mutants
+        env: {PDK_ROOT: '${{ github.workspace }}/pdk', EQUIV_LIMIT: '1800', CELLS: 'yes'}
+        run: |
+          mkdir -p results
+          python test/mutation/run_mutants.py --only $(awk 'NR % 30 == ${{ matrix.k }}' lab/mutants.txt) --jobs 4 --no-canary \
+            --progress results/mut-${{ matrix.k }}.jsonl --json results/mut-${{ matrix.k }}.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'mut-${{ matrix.k }}', path: results}
